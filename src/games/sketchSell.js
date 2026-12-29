@@ -14,35 +14,35 @@ import {
 
 const PROBLEMS = [
   {
-    name: 'Meera',
+    name: 'Nisha',
     variant: 1,
     problem: 'My masala chai goes cold before I finish reading the news!',
     hint: 'e.g. heated mug cozy, mini thermos lid',
     quick: ['It keeps tea hot for 2 hours!', 'USB powered & washable', 'Costs just ₹199!'],
   },
   {
-    name: 'Kabir',
+    name: 'Varun',
     variant: 0,
     problem: 'My glasses fog up every time I drink hot soup or step outside.',
     hint: 'e.g. tiny fan clip, anti-fog wiper',
     quick: ['Tiny fan clears steam in 1 second', 'Clips lightly to any frame', 'No batteries, lasts all year'],
   },
   {
-    name: 'Ananya',
+    name: 'Diya',
     variant: 2,
     problem: 'A single mosquito ruins my sleep every night and I never catch it!',
     hint: 'e.g. silent trap lamp, wrist shield',
     quick: ['Completely silent & safe indoors', 'Draws mosquitoes away from bed', 'Zero chemicals or smell'],
   },
   {
-    name: 'Rohan',
+    name: 'Sid',
     variant: 3,
     problem: 'My keys vanish inside my backpack right when I am late for work.',
     hint: 'e.g. whistling clip, glow fob',
     quick: ['Clap twice and it chimes loudly', 'Clips right onto the bag strap', 'Glows softly in the dark'],
   },
   {
-    name: 'Priya',
+    name: 'Kavya',
     variant: 1,
     problem: 'My umbrella flips inside-out whenever the monsoon wind hits.',
     hint: 'e.g. double-vent dome, aero ribs',
@@ -131,7 +131,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
         ? 'Write a proper detailed description of this uploaded photo and give your first customer reaction.'
         : 'Look at this sketch. What is it, how clear is it for the problem, and ask a question.',
       imageDataUrl: dataUrl,
-      maxOutputTokens: isPhoto ? 260 : 180,
+      maxOutputTokens: isPhoto ? 340 : 240,
       temperature: 0.65,
       validate: (obj) => {
         const quality = ['clear', 'partial', 'unclear'].includes(obj.sketch) ? obj.sketch : 'partial';
@@ -195,7 +195,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
       contextSummary,
       history: state.history.slice(-4),
       userText: userLine,
-      maxOutputTokens: 160,
+      maxOutputTokens: 220,
       temperature: 0.7,
       validate: (obj) => {
         if (!['great', 'good', 'weak', 'bad'].includes(obj.rating)) return null;
@@ -393,7 +393,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
               </label>
               <button type="button" class="btn btn-primary" id="ss-done">Show Customer</button>
             </div>
-            <p class="tiny-hint">Idea: ${escapeHtml(customer.hint)} · Or upload a photo and AI will describe it first.</p>
+            <p class="tiny-hint">Idea: ${escapeHtml(customer.hint)}</p>
           </div>
         </div>
       </div>`;
@@ -420,7 +420,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
             state.timeLeft = DRAW_SECONDS;
             if (timerEl) timerEl.textContent = `${state.timeLeft}s`;
           } else {
-            analyzeImage(canvasToCompactJpeg(canvas, 512, 0.72), 'sketch');
+            analyzeImage(canvasToCompactJpeg(canvas, 480, 0.7), 'sketch');
           }
         }
       }, 1000);
@@ -450,14 +450,14 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
           return;
         }
         playChime('tap');
-        analyzeImage(canvasToCompactJpeg(canvas, 512, 0.72), 'sketch');
+        analyzeImage(canvasToCompactJpeg(canvas, 480, 0.7), 'sketch');
       });
 
       root.querySelector('#ss-photo')?.addEventListener('change', async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
         try {
-          const dataUrl = await resizeImageFile(file, 640, 0.72);
+          const dataUrl = await resizeImageFile(file, 512, 0.68);
           playChime('tap');
           analyzeImage(dataUrl, 'photo');
         } catch (err) {
@@ -474,8 +474,8 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
           <div class="char-frame char-lg is-bobbing">${renderCustomerSvg({ mood: 'confused', variant: customer.variant })}</div>
           <div class="loading-card">
             <div class="spinner"></div>
-            <h3>${state.source === 'photo' ? 'Writing a detailed description…' : `${escapeHtml(customer.name)} is inspecting your sketch…`}</h3>
-            <p class="muted">Image is analyzed once to keep things super fast & cheap.</p>
+            <h3>${escapeHtml(customer.name)} is taking a look…</h3>
+            <p class="muted">Hang tight for just a moment.</p>
           </div>
         </div>
       </div>`;
@@ -496,8 +496,8 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
                 <p class="muted">Start interest: <strong>${state.interest}/100</strong></p>
               </div>
             </div>
-            <label class="field-label" for="ss-desc-edit">AI Description (edit if needed)</label>
-            <textarea id="ss-desc-edit" class="field-textarea" rows="4" maxlength="380">${escapeHtml(state.description)}</textarea>
+            <label class="field-label" for="ss-desc-edit">Item Note</label>
+            <textarea id="ss-desc-edit" class="field-textarea" rows="3" maxlength="380">${escapeHtml(state.description)}</textarea>
             <div class="speech-bubble subtle-bubble">
               <div class="speaker-name">${escapeHtml(customer.name)} says</div>
               <p>“${escapeHtml(state.customerLine)}”</p>

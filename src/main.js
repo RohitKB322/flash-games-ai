@@ -120,7 +120,7 @@ function showHub() {
         }).join('')}
       </div>
 
-      <p class="hub-footer">Sketches &amp; optional photos are analyzed once per round for speed and low cost.</p>
+      <p class="hub-footer">Quick AI-powered rounds. Progress saves automatically in your browser.</p>
     </section>
   `;
 
@@ -187,7 +187,7 @@ function openKeyGate({ allowClose = false } = {}) {
              </div>`
           : ''}
       </form>
-      <p class="gate-note">Stored only in this browser. Uploaded photos &amp; sketches are sent once for analysis.</p>
+      <p class="gate-note">Saved only in this browser.</p>
     </div>
   `;
 

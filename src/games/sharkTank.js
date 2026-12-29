@@ -13,9 +13,9 @@ import {
 } from '../ui.js';
 
 const SHARKS = [
-  { id: 'vikram', name: 'Vikram', focus: 'Profit & numbers' },
-  { id: 'neha', name: 'Neha', focus: 'Design & use' },
-  { id: 'sam', name: 'Sam', focus: 'Story & brand' },
+  { id: 'raghav', name: 'Raghav', focus: 'Profit & numbers' },
+  { id: 'tara', name: 'Tara', focus: 'Design & use' },
+  { id: 'arjun', name: 'Arjun', focus: 'Story & brand' },
 ];
 
 const RATING_DELTA = { great: 15, good: 8, weak: 0, bad: -10 };
@@ -61,7 +61,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
         says: '',
         lastRating: null,
       })),
-      askerId: 'vikram',
+      askerId: 'raghav',
       question: 'Before we start, what makes customers buy this right away?',
       history: [],
       sending: false,
@@ -104,8 +104,8 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
       contextSummary: `User product name: "${state.product.name || 'unnamed'}". Price: ₹${state.product.price || 0}.`,
       userText: 'Describe this uploaded product photo thoroughly so the sharks can judge it.',
       imageDataUrl: dataUrl,
-      maxOutputTokens: 280,
-      temperature: 0.5,
+      maxOutputTokens: 360,
+      temperature: 0.45,
       validate: (obj) => {
         const desc = String(obj.description || '').trim();
         if (!desc) return null;
@@ -135,7 +135,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
     state.product.mismatches = /^none$/i.test(res.data.mismatches) ? '' : res.data.mismatches;
     state.phase = 'setup';
     playChime('good');
-    showToast('Photo analyzed! Review your product card.', 'info');
+    showToast('Product details updated!', 'info');
     render();
   }
 
@@ -155,7 +155,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
       says: '',
       lastRating: null,
     }));
-    state.askerId = 'vikram';
+    state.askerId = 'raghav';
     state.question = `You’re asking ${formatRupees(state.product.ask)} at ${formatRupees(state.product.price)}/unit. What’s your cost to make one?`;
     state.sharks[0].says = state.question;
     state.sharks[1].says = 'Walk us through how people actually use it.';
@@ -174,9 +174,9 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
 
     const p = state.product;
     const system =
-      'You are 3 Shark Tank investors: vikram (blunt, profit/cost), neha (precise, design/use), sam (dramatic, story/brand). ' +
+      'You are 3 Shark Tank investors: raghav (blunt, profit/cost), tara (precise, design/use), arjun (dramatic, story/brand). ' +
       'Rate the founder answer for EACH shark (great, good, weak, bad) with a crisp reaction (<=10 words each), and pick next_question from one active shark (<=14 words). ' +
-      'Reply JSON: {"vikram":{"rating":"great|good|weak|bad","says":"..."},"neha":{"rating":"...","says":"..."},"sam":{"rating":"...","says":"..."},"next_question":{"from":"vikram|neha|sam","text":"..."}}';
+      'Reply JSON: {"raghav":{"rating":"great|good|weak|bad","says":"..."},"tara":{"rating":"...","says":"..."},"arjun":{"rating":"...","says":"..."},"next_question":{"from":"raghav|tara|arjun","text":"..."}}';
 
     const ctx = `Product:${p.name}. ${p.description.slice(0, 220)}. Price:₹${p.price}. Ask:₹${p.ask}. Weak:${p.weakPoints.slice(0, 80)}. Active:[${activeIds.join(',')}]. Round:${state.round + 1}/${MAX_ROUNDS}.`;
 
@@ -186,7 +186,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
       contextSummary: ctx,
       history: state.history.slice(-2),
       userText: `Q(${state.askerId}): ${state.question}\nA: ${answer}`,
-      maxOutputTokens: 250,
+      maxOutputTokens: 320,
       temperature: 0.7,
       validate: (obj) => {
         for (const id of activeIds) {
@@ -195,9 +195,9 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
         const nq = obj.next_question;
         if (!nq || !nq.text) return null;
         return {
-          vikram: obj.vikram,
-          neha: obj.neha,
-          sam: obj.sam,
+          raghav: obj.raghav,
+          tara: obj.tara,
+          arjun: obj.arjun,
           next_question: {
             from: activeIds.includes(nq.from) ? nq.from : activeIds[0],
             text: String(nq.text).trim().slice(0, 140),
@@ -315,8 +315,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
                    </div>`
                 : `<label class="photo-drop" for="st-photo">
                      <input type="file" id="st-photo" accept="image/*" hidden />
-                     <strong>+ Upload Product Photo</strong> <span class="muted">(Optional)</span>
-                     <div class="tiny-hint">AI will write a detailed description & notes for you.</div>
+                     <strong>+ Add Product Photo</strong> <span class="muted">(Optional)</span>
                    </label>`}
             </div>
 
@@ -366,7 +365,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
         const file = e.target.files?.[0];
         if (!file) return;
         try {
-          const dataUrl = await resizeImageFile(file, 640, 0.72);
+          const dataUrl = await resizeImageFile(file, 512, 0.68);
           playChime('tap');
           analyzePhoto(dataUrl);
         } catch (err) {
@@ -426,8 +425,8 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
         <div class="game-stage center-stage">
           <div class="loading-card">
             <div class="spinner"></div>
-            <h3>Analyzing your product photo…</h3>
-            <p class="muted">Writing a detailed description & saving your card. Image is sent only once.</p>
+            <h3>Sharks are taking a look…</h3>
+            <p class="muted">Hang tight for just a moment.</p>
           </div>
         </div>
       </div>`;

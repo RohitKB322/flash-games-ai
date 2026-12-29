@@ -157,7 +157,7 @@ export function renderOpponentSvg({ mood = 'smug' } = {}) {
 }
 
 export function renderSharkSvg(sharkId, { mood = 'neutral' } = {}) {
-  if (sharkId === 'vikram') {
+  if (sharkId === 'raghav') {
     return `
     <svg class="char-svg char-mood-${mood}" viewBox="0 0 100 104" aria-hidden="true">
       <circle cx="50" cy="52" r="46" fill="#E2E8F0"/>
@@ -174,7 +174,7 @@ export function renderSharkSvg(sharkId, { mood = 'neutral' } = {}) {
       ${mouth(mood)}
     </svg>`;
   }
-  if (sharkId === 'neha') {
+  if (sharkId === 'tara') {
     return `
     <svg class="char-svg char-mood-${mood}" viewBox="0 0 100 104" aria-hidden="true">
       <circle cx="50" cy="52" r="46" fill="#E6FAF7"/>

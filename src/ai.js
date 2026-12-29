@@ -13,16 +13,19 @@ function truncateText(text, maxChars) {
 }
 
 /**
- * Strictly caps the text context sent to the LLM so total estimated tokens <= 1000.
- * Reserves `reserveOutputTokens` mentally if needed, keeping input well within budget.
+ * Strictly caps text context sent to the model so estimated input tokens <= 1000.
  */
-export function buildCappedMessages({ system, contextSummary = '', history = [], userText = '', imageDataUrl = null, maxOutputTokens = 260 }) {
-  const maxPromptChars = Math.floor(
-    Math.max(250, API_CONFIG.maxContextTokens - Math.min(260, maxOutputTokens * 0.6)) * API_CONFIG.charsPerToken
-  );
+export function buildCappedMessages({
+  system,
+  contextSummary = '',
+  history = [],
+  userText = '',
+  imageDataUrl = null,
+}) {
+  const maxPromptChars = Math.floor(API_CONFIG.maxContextTokens * API_CONFIG.charsPerToken);
 
   const sysText = truncateText(
-    `${system}\nReturn ONLY valid compact JSON. No markdown fences.`,
+    `${system}\nOutput ONLY valid compact JSON. No markdown.`,
     Math.floor(maxPromptChars * 0.44)
   );
   let remaining = maxPromptChars - sysText.length;
@@ -32,16 +35,15 @@ export function buildCappedMessages({ system, contextSummary = '', history = [],
     : '';
   remaining -= summaryBlock.length;
 
-  const userBudget = Math.min(520, Math.max(160, Math.floor(remaining * 0.45)));
+  const userBudget = Math.min(500, Math.max(150, Math.floor(remaining * 0.45)));
   const cleanUserText = truncateText(userText, userBudget);
   remaining -= cleanUserText.length;
 
-  // Keep only the most recent history entries that fit in the remaining budget
   const keptHistory = [];
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const item = history[i];
     if (!item || !item.content) continue;
-    const content = truncateText(item.content, 240);
+    const content = truncateText(item.content, 220);
     if (content.length + 12 > remaining) break;
     keptHistory.unshift({ role: item.role === 'assistant' ? 'assistant' : 'user', content });
     remaining -= content.length + 12;
@@ -57,7 +59,7 @@ export function buildCappedMessages({ system, contextSummary = '', history = [],
       role: 'user',
       content: [
         { type: 'text', text: cleanUserText },
-        { type: 'image_url', image_url: { url: imageDataUrl, detail: 'low' } },
+        { type: 'image_url', image_url: { url: imageDataUrl } },
       ],
     });
   } else {
@@ -68,18 +70,19 @@ export function buildCappedMessages({ system, contextSummary = '', history = [],
 }
 
 /**
- * Strips markdown code fences and extracts the first valid JSON object.
+ * Strips markdown fences and extracts the first valid JSON object.
  */
 export function extractJson(raw) {
   if (!raw || typeof raw !== 'string') return null;
-  let cleaned = raw.trim();
-  // Remove markdown ```json ... ``` blocks
-  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
   try {
     const parsed = JSON.parse(cleaned);
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
-    // Try extracting substring between outermost braces
     const start = cleaned.indexOf('{');
     const end = cleaned.lastIndexOf('}');
     if (start !== -1 && end > start) {
@@ -94,9 +97,30 @@ export function extractJson(raw) {
   }
 }
 
+function readMessageContent(data) {
+  const msg = data?.choices?.[0]?.message;
+  if (!msg) return '';
+  if (typeof msg.content === 'string') return msg.content;
+  if (Array.isArray(msg.content)) {
+    return msg.content
+      .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+      .join('');
+  }
+  return '';
+}
+
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Lightweight key verification without revealing relay URLs in UI messages.
- * Returns { ok: boolean, reason?: 'auth' | 'network' | 'empty', message?: string }
+ * Fast authenticated key verification (uses a tiny non-reasoning ping).
  */
 export async function verifyApiKey(candidateKey) {
   const key = String(candidateKey || '').trim();
@@ -104,31 +128,46 @@ export async function verifyApiKey(candidateKey) {
     return { ok: false, reason: 'empty', message: 'Please enter a valid access key.' };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
   try {
-    const res = await fetch(API_CONFIG.modelsUrl, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${key}` },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+    const res = await fetchWithTimeout(
+      API_CONFIG.chatUrl,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify({
+          model: API_CONFIG.model,
+          messages: [{ role: 'user', content: 'ok' }],
+          max_tokens: 4,
+          reasoning_effort: 'none',
+        }),
+      },
+      12000
+    );
+
     if (res.status === 401 || res.status === 403) {
       return { ok: false, reason: 'auth', message: 'That access key was rejected. Please double-check and try again.' };
     }
-    if (res.ok) {
+    if (res.status === 402) {
+      return { ok: false, reason: 'auth', message: 'This access key has no active credits or quota.' };
+    }
+    if (res.status === 429) {
+      // Key is valid, just rate-limited right now
       return { ok: true };
     }
-    // Non-auth HTTP error (e.g. relay doesn't expose /models) -> fall through to allow playing
-    return { ok: true };
+    if (res.ok || res.status === 400) {
+      // 200 OK or parameter mismatch (key still authenticated fine)
+      return { ok: true };
+    }
+    return { ok: false, reason: 'network', message: 'Service is busy right now. Try again or continue.' };
   } catch {
-    clearTimeout(timer);
-    // Network/CORS on models check -> let player continue; real calls will surface exact status
     return { ok: false, reason: 'network', message: 'Could not reach the service right now. You can retry or continue anyway.' };
   }
 }
 
-async function rawChatCall(messages, maxTokens = 260, temperature = 0.7) {
+async function rawChatCall(messages, maxTokens = 320, temperature = 0.7) {
   const apiKey = getApiKey();
   if (!apiKey) {
     const err = new Error('NO_KEY');
@@ -136,57 +175,64 @@ async function rawChatCall(messages, maxTokens = 260, temperature = 0.7) {
     throw err;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), API_CONFIG.requestTimeoutMs);
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  };
 
+  // Disable hidden thinking tokens (`reasoning_effort: 'none'`) for instant, cheap replies.
   const payload = {
     model: API_CONFIG.model,
     messages,
     max_tokens: maxTokens,
     temperature,
+    reasoning_effort: 'none',
     response_format: { type: 'json_object' },
   };
 
   let res;
   try {
-    res = await fetch(API_CONFIG.chatUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
+    res = await fetchWithTimeout(
+      API_CONFIG.chatUrl,
+      { method: 'POST', headers, body: JSON.stringify(payload) },
+      API_CONFIG.requestTimeoutMs
+    );
   } catch (networkErr) {
-    clearTimeout(timer);
     const err = new Error(networkErr?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK');
     err.code = err.message;
     throw err;
   }
-  clearTimeout(timer);
 
-  // If response_format is rejected by a backend variant, retry once without it
+  // If a backend variant rejects an optional param (reasoning_effort / response_format), strip it and retry once.
   if (res.status === 400) {
     const bodyText = await res.text().catch(() => '');
+    const cleanedPayload = { ...payload };
+    let changed = false;
+    if (/reasoning_effort/i.test(bodyText)) {
+      delete cleanedPayload.reasoning_effort;
+      cleanedPayload.max_tokens = Math.max(maxTokens, 500);
+      changed = true;
+    }
     if (/response_format|json_object/i.test(bodyText)) {
-      const fallbackRes = await fetch(API_CONFIG.chatUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: API_CONFIG.model,
-          messages,
-          max_tokens: maxTokens,
-          temperature,
-        }),
-      });
-      res = fallbackRes;
+      delete cleanedPayload.response_format;
+      changed = true;
+    }
+    if (changed) {
+      try {
+        res = await fetchWithTimeout(
+          API_CONFIG.chatUrl,
+          { method: 'POST', headers, body: JSON.stringify(cleanedPayload) },
+          API_CONFIG.requestTimeoutMs
+        );
+      } catch (networkErr) {
+        const err = new Error(networkErr?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK');
+        err.code = err.message;
+        throw err;
+      }
     } else {
-      const err = new Error(`HTTP_400`);
+      const err = new Error('BAD_REQUEST');
       err.code = 'BAD_REQUEST';
+      err.detail = extractErrorDetail(bodyText);
       throw err;
     }
   }
@@ -196,25 +242,44 @@ async function rawChatCall(messages, maxTokens = 260, temperature = 0.7) {
     err.code = 'AUTH';
     throw err;
   }
+  if (res.status === 402) {
+    const err = new Error('QUOTA');
+    err.code = 'QUOTA';
+    throw err;
+  }
   if (res.status === 429) {
     const err = new Error('RATE_LIMIT');
     err.code = 'RATE_LIMIT';
     throw err;
   }
   if (!res.ok) {
+    const bodyText = await res.text().catch(() => '');
     const err = new Error(`HTTP_${res.status}`);
     err.code = 'SERVER';
+    err.detail = extractErrorDetail(bodyText);
     throw err;
   }
 
   const data = await res.json();
-  const content = data?.choices?.[0]?.message?.content;
-  return typeof content === 'string' ? content : '';
+  return readMessageContent(data);
+}
+
+function extractErrorDetail(rawText) {
+  if (!rawText) return '';
+  try {
+    const parsed = JSON.parse(rawText);
+    const msg = parsed?.error?.message || parsed?.message || '';
+    // Never leak URLs or internal model names into user-facing text
+    if (!msg || /https?:\/\/|deeprelay|deepseek/i.test(msg)) return '';
+    return String(msg).slice(0, 90);
+  } catch {
+    return '';
+  }
 }
 
 /**
- * Calls the LLM, enforces strict <=1K context cap, validates JSON with `validateFn`,
- * retries once if JSON is invalid, and returns { ok, data, error }.
+ * Calls the LLM with strict <=1K context cap, fast non-reasoning output,
+ * JSON validation, and 1 clean retry on malformed JSON.
  */
 export async function requestGameJson({
   system,
@@ -222,7 +287,7 @@ export async function requestGameJson({
   history = [],
   userText = '',
   imageDataUrl = null,
-  maxOutputTokens = 260,
+  maxOutputTokens = 320,
   temperature = 0.7,
   validate,
 }) {
@@ -232,7 +297,6 @@ export async function requestGameJson({
     history,
     userText,
     imageDataUrl,
-    maxOutputTokens,
   });
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -241,10 +305,10 @@ export async function requestGameJson({
         ? messages
         : [
             ...messages,
-            { role: 'user', content: 'Fix output: return ONLY a valid single JSON object matching the schema.' },
+            { role: 'user', content: 'Return ONLY a single valid JSON object matching the schema.' },
           ];
     try {
-      const raw = await rawChatCall(attemptMessages, maxOutputTokens, attempt === 0 ? temperature : 0.3);
+      const raw = await rawChatCall(attemptMessages, maxOutputTokens, attempt === 0 ? temperature : 0.25);
       const parsed = extractJson(raw);
       if (parsed) {
         const validated = validate ? validate(parsed) : parsed;
@@ -253,11 +317,11 @@ export async function requestGameJson({
         }
       }
     } catch (err) {
-      if (err.code === 'AUTH' || err.code === 'NO_KEY' || err.code === 'RATE_LIMIT') {
-        return { ok: false, code: err.code, message: friendlyError(err.code) };
+      if (['AUTH', 'NO_KEY', 'QUOTA', 'RATE_LIMIT', 'BAD_REQUEST'].includes(err.code)) {
+        return { ok: false, code: err.code, message: err.detail || friendlyError(err.code) };
       }
       if (attempt === 1) {
-        return { ok: false, code: err.code || 'NETWORK', message: friendlyError(err.code) };
+        return { ok: false, code: err.code || 'NETWORK', message: err.detail || friendlyError(err.code) };
       }
     }
   }
@@ -275,19 +339,23 @@ function friendlyError(code) {
       return 'Please add your access key first.';
     case 'AUTH':
       return 'Access key looks invalid or expired. Tap the key icon to update it.';
+    case 'QUOTA':
+      return 'No remaining credits or quota on this key.';
     case 'RATE_LIMIT':
       return 'Too many quick requests. Wait a moment and try again.';
     case 'TIMEOUT':
-      return 'That took too long. Please try again.';
+      return 'Response timed out. Please try again.';
     case 'NETWORK':
       return 'Connection issue. Check your internet and try again.';
+    case 'BAD_REQUEST':
+      return 'Could not process that request. Try a smaller photo or shorter text.';
     default:
       return 'Could not get a reply right now. Please try again.';
   }
 }
 
 /**
- * Resizes an uploaded image File to a compact JPEG data URL for cheap vision calls.
+ * Resizes an uploaded image File to a compact JPEG data URL for fast vision calls.
  */
 export function resizeImageFile(file, maxSide = API_CONFIG.maxImageSide, quality = API_CONFIG.jpegQuality) {
   return new Promise((resolve, reject) => {
@@ -322,7 +390,7 @@ export function resizeImageFile(file, maxSide = API_CONFIG.maxImageSide, quality
 /**
  * Exports a drawing canvas to a crisp, lightweight JPEG data URL.
  */
-export function canvasToCompactJpeg(canvas, maxSide = 512, quality = 0.72) {
+export function canvasToCompactJpeg(canvas, maxSide = 480, quality = 0.7) {
   const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
   const w = Math.max(1, Math.round(canvas.width * scale));
   const h = Math.max(1, Math.round(canvas.height * scale));
@@ -344,7 +412,6 @@ export function isCanvasBlank(canvas) {
   const { width, height } = canvas;
   const data = ctx.getImageData(0, 0, width, height).data;
   for (let i = 0; i < data.length; i += 16) {
-    // Check RGB differing noticeably from pure white
     if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) {
       return false;
     }

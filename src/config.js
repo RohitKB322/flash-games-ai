@@ -5,15 +5,14 @@ const RELAY_BASE = 'https://api.deeprelay.ai/v1';
 
 export const API_CONFIG = {
   chatUrl: `${RELAY_BASE}/chat/completions`,
-  modelsUrl: `${RELAY_BASE}/models`,
   model: 'deeprelay/deepseek-v4.1-flash',
-  // Hard budget cap per request (estimated tokens, excluding image patch overhead)
+  // Hard budget cap per request (estimated input tokens)
   maxContextTokens: 1000,
-  // Conservative chars-per-token factor for strict capping
   charsPerToken: 3.4,
-  maxImageSide: 640,
-  jpegQuality: 0.72,
-  requestTimeoutMs: 28000,
+  // Compact image size for fast, cheap, reliable vision calls
+  maxImageSide: 512,
+  jpegQuality: 0.68,
+  requestTimeoutMs: 22000,
 };
 
 export const GAME_CONSTANTS = {
