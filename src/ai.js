@@ -1,5 +1,5 @@
-import { API_CONFIG } from './config.js';
-import { getApiKey } from './storage.js';
+import { API_CONFIG } from './config.js?v=6';
+import { getApiKey } from './storage.js?v=6';
 
 export function estimateTokens(text) {
   if (!text) return 0;

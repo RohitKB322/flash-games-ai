@@ -1,10 +1,10 @@
-import { getApiKey, setApiKey, clearApiKey, getWallet, getStats } from './storage.js';
-import { verifyApiKey } from './ai.js';
-import { renderCardIcon } from './characters.js';
-import { escapeHtml, formatRupees, showToast, playChime } from './ui.js';
-import { mountSketchSell } from './games/sketchSell.js';
-import { mountCourtroom } from './games/courtroom.js';
-import { mountSharkTank } from './games/sharkTank.js';
+import { getApiKey, setApiKey, clearApiKey, getWallet, getStats } from './storage.js?v=6';
+import { verifyApiKey } from './ai.js?v=6';
+import { renderCardIcon } from './characters.js?v=6';
+import { escapeHtml, formatRupees, showToast, playChime } from './ui.js?v=6';
+import { mountSketchSell } from './games/sketchSell.js?v=6';
+import { mountCourtroom } from './games/courtroom.js?v=6';
+import { mountSharkTank } from './games/sharkTank.js?v=6';
 
 const GAMES = [
   {
