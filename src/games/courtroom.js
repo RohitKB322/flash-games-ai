@@ -14,20 +14,6 @@ import {
   bindComposer,
 } from '../ui.js';
 
-const STARTER_CASE = {
-  id: 'mangoes',
-  title: 'The Missing Mangoes',
-  client: 'Ravi',
-  accusation: 'Ravi is accused of stealing all the mangoes from his neighbour’s tree.',
-  truth: 'Monkeys took the mangoes between 5 pm and 6 pm while Ravi was away on the bus.',
-  facts: 'Neighbour claims Ravi stole mangoes. Bus ticket shows Ravi away 4–8 pm. Gardener says mangoes were there at 5 pm, gone at 6 pm. Photo shows small paw prints on the wall.',
-  evidence: [
-    { id: 'ticket', title: 'Bus Ticket', summary: 'Ravi was away from 4 pm to 8 pm.' },
-    { id: 'gardener', title: 'Gardener Note', summary: 'Mangoes present at 5 pm, gone by 6 pm.' },
-    { id: 'paws', title: 'Wall Photo', summary: 'Small paw prints found on the garden wall.' },
-  ],
-};
-
 const CASE_THEMES = ['Surprise', 'Mystery', 'College', 'Office', 'Neighbourhood'];
 const ROUND_LABELS = ['Opening', 'Evidence 1', 'Evidence 2', 'Evidence 3', 'Closing'];
 const RATING_DELTA = { strong: 12, good: 6, weak: 0, irrelevant: -6, contradicts: -12 };
@@ -35,9 +21,12 @@ const EVIDENCE_BONUS = 5;
 const WIN_REWARD = 120;
 
 export function mountCourtroom(root, { onExit, onWalletChange }) {
-  let state = createInitialState(STARTER_CASE);
+  let state = {
+    phase: 'empty', // empty | generating | brief | trial | end
+    caseData: null,
+  };
   let selectedTheme = 'Surprise';
-  let recentTitles = [STARTER_CASE.title];
+  let recentTitles = [];
   let composerHandle = null;
   let destroyed = false;
 
@@ -120,7 +109,7 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
 
     if (!res.ok) {
       showToast(res.message || 'Could not generate a new case right now.', 'warn');
-      state.phase = 'brief';
+      state.phase = state.caseData ? 'brief' : 'empty';
       render();
       return;
     }
@@ -282,6 +271,42 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
   function render() {
     cleanupComposer();
     const { phase, caseData } = state;
+
+    if (phase === 'empty') {
+      root.innerHTML = `
+      <div class="game-layout theme-court">
+        <div class="game-stage center-stage">
+          <div class="result-card">
+            <div class="char-frame char-lg">${renderJudgeSvg({ mood: 'neutral' })}</div>
+            <span class="pill-soft">Defense Counsel</span>
+            <h2>Courtroom</h2>
+            <p class="result-quote">Pick a theme and draw a fresh case to defend.</p>
+            <div class="case-theme-pills" style="justify-content:center;flex-wrap:wrap;margin:6px 0 8px;">
+              ${CASE_THEMES.map(
+                (t) =>
+                  `<button type="button" class="case-tab ${t === selectedTheme ? 'is-active' : ''}" data-theme="${t}">${t}</button>`
+              ).join('')}
+            </div>
+            <button type="button" class="btn btn-primary btn-block" id="ct-generate">New Case</button>
+          </div>
+        </div>
+      </div>`;
+
+      root.querySelectorAll('[data-theme]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedTheme = btn.getAttribute('data-theme') || 'Surprise';
+          root.querySelectorAll('[data-theme]').forEach((b) =>
+            b.classList.toggle('is-active', b.getAttribute('data-theme') === selectedTheme)
+          );
+        });
+      });
+
+      root.querySelector('#ct-generate')?.addEventListener('click', () => {
+        playChime('tap');
+        generateDynamicCase(selectedTheme);
+      });
+      return;
+    }
 
     if (phase === 'generating') {
       root.innerHTML = `

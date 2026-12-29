@@ -5,7 +5,7 @@ const RELAY_BASE = 'https://api.deeprelay.ai/v1';
 
 export const API_CONFIG = {
   chatUrl: `${RELAY_BASE}/chat/completions`,
-  model: 'deeprelay/deepseek-v4.1-flash',
+  model: 'deeprelay/deepseek-v4.1-flash-1214',
   // Hard budget cap per request (estimated input tokens)
   maxContextTokens: 1000,
   charsPerToken: 3.4,
