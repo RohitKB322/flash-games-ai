@@ -10,6 +10,8 @@ import {
   playChime,
   renderComposerHtml,
   bindComposer,
+  renderChatHistoryHtml,
+  scrollChatToBottom,
 } from '../ui.js';
 
 const PROBLEMS = [
@@ -17,36 +19,26 @@ const PROBLEMS = [
     name: 'Nisha',
     variant: 1,
     problem: 'My masala chai goes cold before I finish reading the news!',
-    hint: 'e.g. heated mug cozy, mini thermos lid',
-    quick: ['It keeps tea hot for 2 hours!', 'USB powered & washable', 'Costs just ₹199!'],
   },
   {
     name: 'Varun',
     variant: 0,
     problem: 'My glasses fog up every time I drink hot soup or step outside.',
-    hint: 'e.g. tiny fan clip, anti-fog wiper',
-    quick: ['Tiny fan clears steam in 1 second', 'Clips lightly to any frame', 'No batteries, lasts all year'],
   },
   {
     name: 'Diya',
     variant: 2,
     problem: 'A single mosquito ruins my sleep every night and I never catch it!',
-    hint: 'e.g. silent trap lamp, wrist shield',
-    quick: ['Completely silent & safe indoors', 'Draws mosquitoes away from bed', 'Zero chemicals or smell'],
   },
   {
     name: 'Sid',
     variant: 3,
     problem: 'My keys vanish inside my backpack right when I am late for work.',
-    hint: 'e.g. whistling clip, glow fob',
-    quick: ['Clap twice and it chimes loudly', 'Clips right onto the bag strap', 'Glows softly in the dark'],
   },
   {
     name: 'Kavya',
     variant: 1,
     problem: 'My umbrella flips inside-out whenever the monsoon wind hits.',
-    hint: 'e.g. double-vent dome, aero ribs',
-    quick: ['Wind vents stop it from flipping', 'Folds flat to fit any tote', 'Built with flexible steel ribs'],
   },
 ];
 
@@ -54,6 +46,7 @@ const SKETCH_START_INTEREST = { clear: 60, partial: 45, unclear: 30 };
 const RATING_DELTA = { great: 15, good: 8, weak: 0, bad: -10 };
 const MAX_SELL_TURNS = 3;
 const DRAW_SECONDS = 30;
+const MAX_ITEM_DESC_CHARS = 360; // Strictly well under 500 tokens to leave plenty of chat history budget
 
 export function mountSketchSell(root, { onExit, onWalletChange }) {
   let state = createInitialState();
@@ -81,6 +74,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
       lastRating: null,
       turnsUsed: 0,
       history: [],
+      chatLog: [],
       sending: false,
       earned: 0,
     };
@@ -121,8 +115,8 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
       : 'You are a playful customer inspecting a quick 30-second doodle meant to solve your problem. Guess what it is, rate clarity, and ask one short curious question.';
 
     const schema = isPhoto
-      ? 'Reply JSON: {"description":"2-3 detailed sentences describing what is clearly visible","guess":"short 2-5 word label","sketch":"clear|partial|unclear","say":"short excited or skeptical customer reaction <=16 words"}'
-      : 'Reply JSON: {"guess":"short funny guess <=8 words","description":"1-2 sentence summary of what you see","sketch":"clear|partial|unclear","say":"short customer question <=16 words"}';
+      ? 'Reply JSON: {"description":"2 concise sentences describing what is clearly visible (under 65 words)","guess":"short 2-5 word label","sketch":"clear|partial|unclear","say":"short customer reaction <=16 words"}'
+      : 'Reply JSON: {"guess":"short funny guess <=8 words","description":"1-2 concise sentences (under 50 words)","sketch":"clear|partial|unclear","say":"short customer question <=16 words"}';
 
     const res = await requestGameJson({
       system: `${system} ${schema}`,
@@ -142,7 +136,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
         return {
           sketch: quality,
           guess: guess.slice(0, 80) || 'Mystery gadget',
-          description: description.slice(0, 380) || guess,
+          description: description.slice(0, MAX_ITEM_DESC_CHARS) || guess,
           say: say.slice(0, 140) || 'Ooh, interesting! How does it actually work?',
         };
       },
@@ -165,6 +159,10 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
     state.customerLine = res.data.say;
     state.customerMood = res.data.sketch === 'clear' ? 'happy' : res.data.sketch === 'unclear' ? 'confused' : 'neutral';
     state.history = [{ role: 'assistant', content: `Guess: ${state.guess}. ${state.customerLine}` }];
+    state.chatLog = [
+      { role: 'ai', speaker: state.customer.name, text: state.customer.problem },
+      { role: 'ai', speaker: state.customer.name, tag: state.guess, text: state.customerLine },
+    ];
 
     // If user uploaded a photo, show the detailed AI description confirmation first
     if (source === 'photo') {
@@ -180,20 +178,22 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
     if (state.sending || state.phase !== 'sell') return;
     state.sending = true;
     const userLine = message.trim();
+    state.chatLog.push({ role: 'user', speaker: 'You', text: userLine });
     render();
 
     const system =
-      'You are the customer in Sketch and Sell. Rate how convincingly the player explains and sells their invention to solve your problem. ' +
+      'You are the customer in Sketch and Sell. Remember earlier messages in chat history. ' +
+      'Rate how convincingly the player explains and sells their invention to solve your problem. ' +
       'Ratings: great (clears doubt, creative, persuasive), good (reasonable), weak (vague), bad (nonsense/rude/irrelevant). ' +
       'Reply JSON: {"rating":"great|good|weak|bad","say":"brief natural customer reply <=18 words"}';
 
     const turnsLeftAfter = MAX_SELL_TURNS - (state.turnsUsed + 1);
-    const contextSummary = `Problem:"${state.customer.problem}". Item:"${state.guess}". Desc:"${state.description.slice(0, 180)}". Interest:${state.interest}. TurnsLeft:${turnsLeftAfter}`;
+    const contextSummary = `Problem:"${state.customer.problem}". Item:"${state.guess}". Desc:"${state.description.slice(0, MAX_ITEM_DESC_CHARS)}". Interest:${state.interest}. TurnsLeft:${turnsLeftAfter}`;
 
     const res = await requestGameJson({
       system,
       contextSummary,
-      history: state.history.slice(-4),
+      history: state.history.slice(-8),
       userText: userLine,
       maxOutputTokens: 220,
       temperature: 0.7,
@@ -209,6 +209,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
     state.sending = false;
 
     if (!res.ok) {
+      state.chatLog.pop();
       if (res.code === 'INVALID_JSON') {
         state.customerLine = 'Say that again? I didn’t quite catch that.';
         state.customerMood = 'confused';
@@ -232,6 +233,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
         ? 'skeptical'
         : setMoodFromInterest(state.interest);
     state.turnsUsed += 1;
+    state.chatLog.push({ role: 'ai', speaker: state.customer.name, rating: res.data.rating, text: res.data.say });
     state.history.push({ role: 'user', content: userLine });
     state.history.push({ role: 'assistant', content: res.data.say });
 
@@ -393,7 +395,6 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
               </label>
               <button type="button" class="btn btn-primary" id="ss-done">Show Customer</button>
             </div>
-            <p class="tiny-hint">Idea: ${escapeHtml(customer.hint)}</p>
           </div>
         </div>
       </div>`;
@@ -497,7 +498,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
               </div>
             </div>
             <label class="field-label" for="ss-desc-edit">Item Note</label>
-            <textarea id="ss-desc-edit" class="field-textarea" rows="3" maxlength="380">${escapeHtml(state.description)}</textarea>
+            <textarea id="ss-desc-edit" class="field-textarea" rows="3" maxlength="${MAX_ITEM_DESC_CHARS}">${escapeHtml(state.description)}</textarea>
             <div class="speech-bubble subtle-bubble">
               <div class="speaker-name">${escapeHtml(customer.name)} says</div>
               <p>“${escapeHtml(state.customerLine)}”</p>
@@ -517,7 +518,7 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
       });
       root.querySelector('#ss-proceed')?.addEventListener('click', () => {
         const edited = root.querySelector('#ss-desc-edit')?.value.trim();
-        if (edited) state.description = edited;
+        if (edited) state.description = edited.slice(0, MAX_ITEM_DESC_CHARS);
         state.phase = 'sell';
         playChime('tap');
         render();
@@ -560,22 +561,17 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
             </div>
           </div>
 
-          <div class="mini-context-card">
-            ${state.imageDataUrl ? `<img src="${state.imageDataUrl}" alt="Your item" class="mini-thumb" />` : ''}
-            <div class="mini-context-text">
-              <strong>Problem:</strong> ${escapeHtml(customer.problem)}
-              ${state.source === 'photo' && state.description ? `<div class="muted">${escapeHtml(state.description.slice(0, 140))}${state.description.length > 140 ? '…' : ''}</div>` : ''}
-            </div>
-          </div>
+          ${renderChatHistoryHtml(state.chatLog, { id: 'ss-log' })}
         </div>
 
         ${renderComposerHtml({
           idPrefix: 'ss',
           placeholder: 'Explain why it solves their problem…',
-          quickReplies: customer.quick,
           disabled: state.sending,
         })}
       </div>`;
+
+      scrollChatToBottom(root, 'ss-log');
 
       composerHandle = bindComposer(root, {
         idPrefix: 'ss',

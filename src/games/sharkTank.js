@@ -10,7 +10,11 @@ import {
   playChime,
   renderComposerHtml,
   bindComposer,
+  renderChatHistoryHtml,
+  scrollChatToBottom,
 } from '../ui.js';
+
+const MAX_PRODUCT_DESC_CHARS = 380; // Keeps photo description well under 500 tokens for rich chat history
 
 const SHARKS = [
   { id: 'raghav', name: 'Raghav', focus: 'Profit & numbers' },
@@ -64,6 +68,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
       askerId: 'raghav',
       question: 'Before we start, what makes customers buy this right away?',
       history: [],
+      chatLog: [],
       sending: false,
       offers: [],
       acceptedOffer: null,
@@ -99,22 +104,22 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
 
     const res = await requestGameJson({
       system:
-        'You analyze a product photo for Shark Tank. Write a proper detailed description of what is visible (shape, material, colors, likely use), plus short strengths, weak points, and any mismatch with the user name. ' +
-        'Reply JSON: {"name":"suggested name if blank","description":"3 detailed sentences","strengths":"short phrase","weak_points":"short phrase","mismatches":"short note or none"}',
+        'You analyze a product photo for Shark Tank. Write a crisp, concrete description (2 concise sentences under 70 words: shape, material, colors, likely use), plus short strengths, weak points, and any mismatch with the user name. ' +
+        'Reply JSON: {"name":"suggested name if blank","description":"2 concise sentences","strengths":"<=10 words","weak_points":"<=10 words","mismatches":"short note or none"}',
       contextSummary: `User product name: "${state.product.name || 'unnamed'}". Price: ₹${state.product.price || 0}.`,
-      userText: 'Describe this uploaded product photo thoroughly so the sharks can judge it.',
+      userText: 'Summarize this product photo concisely for the sharks.',
       imageDataUrl: dataUrl,
-      maxOutputTokens: 360,
+      maxOutputTokens: 280,
       temperature: 0.45,
       validate: (obj) => {
         const desc = String(obj.description || '').trim();
         if (!desc) return null;
         return {
           name: String(obj.name || '').trim().slice(0, 60),
-          description: desc.slice(0, 420),
-          strengths: String(obj.strengths || '').trim().slice(0, 160),
-          weakPoints: String(obj.weak_points || '').trim().slice(0, 160),
-          mismatches: String(obj.mismatches || '').trim().slice(0, 140),
+          description: desc.slice(0, MAX_PRODUCT_DESC_CHARS),
+          strengths: String(obj.strengths || '').trim().slice(0, 90),
+          weakPoints: String(obj.weak_points || '').trim().slice(0, 90),
+          mismatches: String(obj.mismatches || '').trim().slice(0, 90),
         };
       },
     });
@@ -160,6 +165,8 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
     state.sharks[0].says = state.question;
     state.sharks[1].says = 'Walk us through how people actually use it.';
     state.sharks[2].says = 'Sell me the story—why will people talk about this?';
+    state.chatLog = [{ role: 'ai', speaker: 'Raghav', text: state.question }];
+    state.history = [{ role: 'assistant', content: `Raghav asked: ${state.question}` }];
     state.phase = 'pitch';
     playChime('tap');
     render();
@@ -170,21 +177,24 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
     state.sending = true;
     const answer = message.trim();
     const activeIds = state.sharks.filter((s) => !s.out).map((s) => s.id);
+    const askerBefore = state.sharks.find((s) => s.id === state.askerId)?.name || 'Shark';
+    state.chatLog.push({ role: 'user', speaker: 'You', tag: `To ${askerBefore}`, text: answer });
     render();
 
     const p = state.product;
     const system =
       'You are 3 Shark Tank investors: raghav (blunt, profit/cost), tara (precise, design/use), arjun (dramatic, story/brand). ' +
+      'Remember the founder’s earlier answers from chat history and flag contradictions. ' +
       'Rate the founder answer for EACH shark (great, good, weak, bad) with a crisp reaction (<=10 words each), and pick next_question from one active shark (<=14 words). ' +
       'Reply JSON: {"raghav":{"rating":"great|good|weak|bad","says":"..."},"tara":{"rating":"...","says":"..."},"arjun":{"rating":"...","says":"..."},"next_question":{"from":"raghav|tara|arjun","text":"..."}}';
 
-    const ctx = `Product:${p.name}. ${p.description.slice(0, 220)}. Price:₹${p.price}. Ask:₹${p.ask}. Weak:${p.weakPoints.slice(0, 80)}. Active:[${activeIds.join(',')}]. Round:${state.round + 1}/${MAX_ROUNDS}.`;
+    const ctx = `Product:${p.name}. ${p.description.slice(0, MAX_PRODUCT_DESC_CHARS)}. Price:₹${p.price}. Ask:₹${p.ask}. Weak:${p.weakPoints.slice(0, 70)}. Active:[${activeIds.join(',')}]. Round:${state.round + 1}/${MAX_ROUNDS}.`;
 
     const validRate = (r) => ['great', 'good', 'weak', 'bad'].includes(r);
     const res = await requestGameJson({
       system,
       contextSummary: ctx,
-      history: state.history.slice(-2),
+      history: state.history.slice(-10),
       userText: `Q(${state.askerId}): ${state.question}\nA: ${answer}`,
       maxOutputTokens: 320,
       temperature: 0.7,
@@ -210,6 +220,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
     state.sending = false;
 
     if (!res.ok) {
+      state.chatLog.pop();
       if (res.code === 'INVALID_JSON') {
         showToast('Say that again? No penalty applied.', 'warn');
       } else {
@@ -236,10 +247,21 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
         s.mood = 'out';
         if (!s.says) s.says = 'I’m out.';
       }
+      state.chatLog.push({
+        role: 'ai',
+        speaker: s.name,
+        rating,
+        tag: s.out ? 'OUT' : '',
+        text: s.says,
+      });
     });
 
+    const summaryReactions = state.sharks
+      .filter((s) => activeIds.includes(s.id))
+      .map((s) => `${s.name}(${s.lastRating}): ${s.says}`)
+      .join(' | ');
     state.history.push({ role: 'user', content: answer });
-    state.history.push({ role: 'assistant', content: `Next(${res.data.next_question.from}): ${res.data.next_question.text}` });
+    state.history.push({ role: 'assistant', content: `${summaryReactions} Next(${res.data.next_question.from}): ${res.data.next_question.text}` });
     playChime(anyGood ? 'good' : 'bad');
 
     const remaining = state.sharks.filter((s) => !s.out);
@@ -280,6 +302,8 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
       : remaining[0].id;
     state.askerId = validAsker;
     state.question = res.data.next_question.text;
+    const nextAskerName = remaining.find((s) => s.id === validAsker)?.name || 'Shark';
+    state.chatLog.push({ role: 'ai', speaker: nextAskerName, tag: 'Question', text: state.question });
     render();
   }
 
@@ -344,7 +368,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
               </div>
               <div>
                 <label class="field-label" for="st-desc">Description</label>
-                <textarea id="st-desc" class="field-textarea" rows="3" maxlength="420" placeholder="What does it do, who buys it, why is it great?">${escapeHtml(product.description)}</textarea>
+                <textarea id="st-desc" class="field-textarea" rows="3" maxlength="${MAX_PRODUCT_DESC_CHARS}" placeholder="What does it do, who buys it, why is it great?">${escapeHtml(product.description)}</textarea>
               </div>
             </div>
 
@@ -357,7 +381,7 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
         product.name = root.querySelector('#st-name')?.value.trim() || '';
         product.price = Math.max(0, Number(root.querySelector('#st-price')?.value) || 0);
         product.ask = Math.max(0, Number(root.querySelector('#st-ask')?.value) || 0);
-        product.description = root.querySelector('#st-desc')?.value.trim() || '';
+        product.description = (root.querySelector('#st-desc')?.value.trim() || '').slice(0, MAX_PRODUCT_DESC_CHARS);
       };
 
       root.querySelector('#st-photo')?.addEventListener('change', async (e) => {
@@ -475,19 +499,18 @@ export function mountSharkTank(root, { onExit, onWalletChange }) {
             </div>
             <p>${state.sending ? 'Sharks are debating your answer…' : `“${escapeHtml(state.question)}”`}</p>
           </div>
+
+          ${renderChatHistoryHtml(state.chatLog, { id: 'st-log' })}
         </div>
 
         ${renderComposerHtml({
           idPrefix: 'st',
           placeholder: `Answer ${asker.name}…`,
-          quickReplies: [
-            'Unit cost is 30% so margin is 70%!',
-            'People love sharing it—low ad cost.',
-            'We tested 50 users and 40 reordered.',
-          ],
           disabled: state.sending,
         })}
       </div>`;
+
+      scrollChatToBottom(root, 'st-log');
 
       composerHandle = bindComposer(root, {
         idPrefix: 'st',

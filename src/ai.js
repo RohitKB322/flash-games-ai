@@ -14,6 +14,7 @@ function truncateText(text, maxChars) {
 
 /**
  * Strictly caps text context sent to the model so estimated input tokens <= 1000.
+ * Reserves tight room for system + compact state/image description so chat history gets maximum space.
  */
 export function buildCappedMessages({
   system,
@@ -26,24 +27,26 @@ export function buildCappedMessages({
 
   const sysText = truncateText(
     `${system}\nOutput ONLY valid compact JSON. No markdown.`,
-    Math.floor(maxPromptChars * 0.44)
+    Math.floor(maxPromptChars * 0.30)
   );
   let remaining = maxPromptChars - sysText.length;
 
+  // Keeps state + image description comfortably under 500 tokens (~750 chars max)
   const summaryBlock = contextSummary
-    ? truncateText(contextSummary, Math.floor(maxPromptChars * 0.28))
+    ? truncateText(contextSummary, Math.min(1100, Math.floor(maxPromptChars * 0.28)))
     : '';
   remaining -= summaryBlock.length;
 
-  const userBudget = Math.min(500, Math.max(150, Math.floor(remaining * 0.45)));
+  const userBudget = Math.min(360, Math.max(140, Math.floor(remaining * 0.24)));
   const cleanUserText = truncateText(userText, userBudget);
   remaining -= cleanUserText.length;
 
+  // Allocate the remaining budget generously to recent chat history
   const keptHistory = [];
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const item = history[i];
     if (!item || !item.content) continue;
-    const content = truncateText(item.content, 220);
+    const content = truncateText(item.content, 260);
     if (content.length + 12 > remaining) break;
     keptHistory.unshift({ role: item.role === 'assistant' ? 'assistant' : 'user', content });
     remaining -= content.length + 12;

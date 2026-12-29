@@ -8,69 +8,44 @@ import {
   ratingMeta,
   showToast,
   playChime,
+  renderChatHistoryHtml,
+  scrollChatToBottom,
   renderComposerHtml,
   bindComposer,
 } from '../ui.js';
 
-const CASES = [
-  {
-    id: 'mangoes',
-    title: 'The Missing Mangoes',
-    client: 'Ravi',
-    accusation: 'Ravi is accused of stealing all the mangoes from his neighbour’s tree.',
-    truth: 'Monkeys took the mangoes between 5 pm and 6 pm while Ravi was away on the bus.',
-    facts: 'Neighbour claims Ravi stole mangoes. Bus ticket shows Ravi away 4–8 pm. Gardener says mangoes were there at 5 pm, gone at 6 pm. Photo shows small paw prints on the wall.',
-    evidence: [
-      { id: 'ticket', title: 'Bus Ticket', summary: 'Ravi was away from 4 pm to 8 pm.' },
-      { id: 'gardener', title: 'Gardener Note', summary: 'Mangoes present at 5 pm, gone by 6 pm.' },
-      { id: 'paws', title: 'Wall Photo', summary: 'Small paw prints found on the garden wall.' },
-    ],
-    quickByRound: [
-      ['Ravi is innocent—let the facts speak.', 'There is zero proof against my client.'],
-      ['The bus ticket puts Ravi away 4 to 8 pm.', 'Check the timing of the theft!'],
-      ['The gardener saw mangoes at 5 pm, gone at 6.', 'That’s right during Ravi’s bus trip!'],
-      ['Those small paw prints aren’t human!', 'A monkey troop could easily raid the tree.'],
-      ['Ravi had no access and paw prints clear him.', 'The evidence proves reasonable doubt—acquit Ravi!'],
-    ],
-  },
-  {
-    id: 'samosa',
-    title: 'The Midnight Samosa',
-    client: 'Nikhil',
-    accusation: 'Nikhil is accused of eating the hostel warden’s prized tray of samosas at midnight.',
-    truth: 'A stray cat slipped through the torn pantry mesh window after midnight.',
-    facts: 'Samosas missing between 12–1 am. Hostel log shows Nikhil slept in wing B until 2 am. Torn window mesh found above pantry counter. Tiny crumb trail leads out the window.',
-    evidence: [
-      { id: 'log', title: 'Entry Log', summary: 'Nikhil signed into wing B at 10:30 pm.' },
-      { id: 'mesh', title: 'Torn Mesh', summary: 'Pantry window screen was ripped outward.' },
-      { id: 'crumbs', title: 'Crumb Trail', summary: 'Crumbs lead up to the windowsill, not the hall.' },
-    ],
-    quickByRound: [
-      ['Nikhil never left wing B that night.', 'Look at the pantry window before blaming Nikhil.'],
-      ['The log shows Nikhil was upstairs at 10:30 pm.', 'Nobody saw Nikhil near the kitchen.'],
-      ['The torn window mesh points to an intruder.', 'A cat fits right through that tear.'],
-      ['The crumb trail goes out the window, not to Nikhil’s room!', 'Human thieves don’t climb out tiny windows.'],
-      ['Everything points to a stray animal—acquit Nikhil!', 'Zero evidence ties Nikhil to the samosas.'],
-    ],
-  },
-];
+const STARTER_CASE = {
+  id: 'mangoes',
+  title: 'The Missing Mangoes',
+  client: 'Ravi',
+  accusation: 'Ravi is accused of stealing all the mangoes from his neighbour’s tree.',
+  truth: 'Monkeys took the mangoes between 5 pm and 6 pm while Ravi was away on the bus.',
+  facts: 'Neighbour claims Ravi stole mangoes. Bus ticket shows Ravi away 4–8 pm. Gardener says mangoes were there at 5 pm, gone at 6 pm. Photo shows small paw prints on the wall.',
+  evidence: [
+    { id: 'ticket', title: 'Bus Ticket', summary: 'Ravi was away from 4 pm to 8 pm.' },
+    { id: 'gardener', title: 'Gardener Note', summary: 'Mangoes present at 5 pm, gone by 6 pm.' },
+    { id: 'paws', title: 'Wall Photo', summary: 'Small paw prints found on the garden wall.' },
+  ],
+};
 
+const CASE_THEMES = ['Surprise', 'Mystery', 'College', 'Office', 'Neighbourhood'];
 const ROUND_LABELS = ['Opening', 'Evidence 1', 'Evidence 2', 'Evidence 3', 'Closing'];
 const RATING_DELTA = { strong: 12, good: 6, weak: 0, irrelevant: -6, contradicts: -12 };
 const EVIDENCE_BONUS = 5;
 const WIN_REWARD = 120;
 
 export function mountCourtroom(root, { onExit, onWalletChange }) {
-  let caseIndex = 0;
-  let state = createInitialState(CASES[0]);
+  let state = createInitialState(STARTER_CASE);
+  let selectedTheme = 'Surprise';
+  let recentTitles = [STARTER_CASE.title];
   let composerHandle = null;
   let destroyed = false;
 
   function createInitialState(caseData) {
     return {
-      phase: 'brief', // brief | trial | end
+      phase: 'brief', // brief | generating | trial | end
       caseData,
-      round: 0, // 0..4
+      round: 0,
       favour: 50,
       warnings: 0,
       selectedEvidenceId: null,
@@ -82,8 +57,12 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
       lastRating: null,
       lastBonus: false,
       history: [],
+      chatLog: [
+        { role: 'ai', speaker: 'Judge', text: 'Court is in session. Present your opening argument, counsel.' },
+        { role: 'ai', speaker: 'Prosecutor', tone: 'opp', text: `The case against ${caseData.client} is open and shut!` },
+      ],
       sending: false,
-      outcome: null, // 'win' | 'loss'
+      outcome: null,
       endReason: '',
     };
   }
@@ -95,16 +74,81 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
     }
   }
 
+  async function generateDynamicCase(theme = selectedTheme) {
+    state.phase = 'generating';
+    render();
+
+    const avoidList = recentTitles.slice(-4).join(', ');
+    const themePrompt = theme === 'Surprise' ? 'a fun quirky everyday Indian courtroom dispute' : `a fun quirky ${theme.toLowerCase()}-themed dispute`;
+
+    const res = await requestGameJson({
+      system:
+        'Create a funny, crisp courtroom defense case where the defendant is actually innocent. ' +
+        'Include 3 distinct logical evidence cards that clear the client when connected. ' +
+        'Reply JSON: {"title":"3-5 word title","client":"single first name","accusation":"1 clear sentence","truth":"1 sentence real explanation","facts":"<=280 chars summary of fixed facts","evidence":[{"id":"e1","title":"2-3 words","summary":"<=65 chars"},{"id":"e2","title":"2-3 words","summary":"<=65 chars"},{"id":"e3","title":"2-3 words","summary":"<=65 chars"}]}',
+      contextSummary: `Theme: ${themePrompt}. Avoid repeating: ${avoidList || 'none'}. Seed: ${Math.floor(Math.random() * 9999)}.`,
+      userText: 'Generate a fresh, clever courtroom case.',
+      maxOutputTokens: 380,
+      temperature: 0.9,
+      validate: (obj) => {
+        const title = String(obj.title || '').trim();
+        const client = String(obj.client || '').trim();
+        const accusation = String(obj.accusation || '').trim();
+        const truth = String(obj.truth || '').trim();
+        const facts = String(obj.facts || '').trim();
+        const ev = Array.isArray(obj.evidence) ? obj.evidence.slice(0, 3) : [];
+        if (!title || !client || !accusation || !truth || ev.length < 3) return null;
+        const cleanEv = ev.map((item, idx) => ({
+          id: `e${idx + 1}`,
+          title: String(item?.title || `Exhibit ${idx + 1}`).trim().slice(0, 28),
+          summary: String(item?.summary || '').trim().slice(0, 90),
+        }));
+        if (cleanEv.some((e) => !e.summary)) return null;
+        return {
+          id: `dyn-${Date.now()}`,
+          title: title.slice(0, 48),
+          client: client.slice(0, 24),
+          accusation: accusation.slice(0, 180),
+          truth: truth.slice(0, 180),
+          facts: (facts || `${accusation} ${cleanEv.map((e) => e.summary).join(' ')}`).slice(0, 300),
+          evidence: cleanEv,
+        };
+      },
+    });
+
+    if (destroyed) return;
+
+    if (!res.ok) {
+      showToast(res.message || 'Could not generate a new case right now.', 'warn');
+      state.phase = 'brief';
+      render();
+      return;
+    }
+
+    recentTitles.push(res.data.title);
+    if (recentTitles.length > 8) recentTitles.shift();
+    state = createInitialState(res.data);
+    playChime('good');
+    render();
+  }
+
   async function submitArgument(message) {
     if (state.sending || state.phase !== 'trial') return;
     state.sending = true;
     const text = message.trim();
     const attached = state.caseData.evidence.find((e) => e.id === state.selectedEvidenceId) || null;
+
+    state.chatLog.push({
+      role: 'user',
+      speaker: 'You',
+      tag: attached ? attached.title : '',
+      text,
+    });
     render();
 
     const system =
-      'You play Judge + Opposing Lawyer in a crisp courtroom mini game. Player defends the client. ' +
-      'NEVER invent new evidence. Stick strictly to the case facts. ' +
+      'You play Judge + Opposing Lawyer in a courtroom game. Player defends the client. ' +
+      'NEVER invent new evidence. Stick strictly to the case facts and remember what was already argued in chat history. ' +
       'Rate player argument: strong, good, weak, irrelevant, or contradicts. ' +
       'Set warning:true ONLY for abuse, threats, or total gibberish. ' +
       'Reply JSON: {"rating":"strong|good|weak|irrelevant|contradicts","judge_says":"<=15 words","warning":false,"opponent_says":"<=15 words"}';
@@ -114,9 +158,9 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
     const res = await requestGameJson({
       system,
       contextSummary: ctx,
-      history: state.history.slice(-4),
+      history: state.history.slice(-10),
       userText: attached ? `[Citing ${attached.title}] ${text}` : text,
-      maxOutputTokens: 250,
+      maxOutputTokens: 260,
       temperature: 0.65,
       validate: (obj) => {
         if (!['strong', 'good', 'weak', 'irrelevant', 'contradicts'].includes(obj.rating)) return null;
@@ -136,6 +180,8 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
     state.sending = false;
 
     if (!res.ok) {
+      // Remove optimistic user message if request completely failed without penalty
+      state.chatLog.pop();
       if (res.code === 'INVALID_JSON') {
         state.judgeLine = 'Say that again for the record, counsel. No penalty.';
         state.judgeMood = 'surprised';
@@ -177,13 +223,26 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
       : 'neutral';
     state.opponentMood = r.rating === 'strong' ? 'nervous' : r.rating === 'good' ? 'neutral' : 'smug';
 
-    state.history.push({ role: 'user', content: text });
-    state.history.push({ role: 'assistant', content: `Judge:${r.judge_says} Opp:${r.opponent_says}` });
+    state.chatLog.push({
+      role: 'ai',
+      speaker: 'Judge',
+      rating: r.rating,
+      tag: bonus ? '+5 Evidence' : r.warning ? 'Warning' : '',
+      text: r.judge_says,
+    });
+    state.chatLog.push({
+      role: 'ai',
+      speaker: 'Prosecutor',
+      tone: 'opp',
+      text: r.opponent_says,
+    });
+
+    state.history.push({ role: 'user', content: attached ? `[${attached.title}] ${text}` : text });
+    state.history.push({ role: 'assistant', content: `Judge(${r.rating}): ${r.judge_says} Opp: ${r.opponent_says}` });
     state.selectedEvidenceId = null;
 
     playChime(r.warning || delta < 0 ? 'bad' : delta > 0 ? 'good' : 'tap');
 
-    // Check end conditions (code owns all win/loss rules)
     if (state.favour >= 85) {
       finish('win', 'The judge saw through the accusation early! Not guilty!');
     } else if (state.warnings >= 3) {
@@ -224,15 +283,33 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
     cleanupComposer();
     const { phase, caseData } = state;
 
+    if (phase === 'generating') {
+      root.innerHTML = `
+      <div class="game-layout theme-court">
+        <div class="game-stage center-stage">
+          <div class="char-frame char-lg is-bobbing">${renderJudgeSvg({ mood: 'neutral' })}</div>
+          <div class="loading-card">
+            <div class="spinner"></div>
+            <h3>Drafting a new case…</h3>
+            <p class="muted">Hang tight for just a moment.</p>
+          </div>
+        </div>
+      </div>`;
+      return;
+    }
+
     if (phase === 'brief') {
       root.innerHTML = `
       <div class="game-layout theme-court">
         <div class="game-stage">
-          <div class="case-tabs">
-            ${CASES.map(
-              (c, idx) =>
-                `<button type="button" class="case-tab ${idx === caseIndex ? 'is-active' : ''}" data-case="${idx}">${escapeHtml(c.title)}</button>`
-            ).join('')}
+          <div class="case-gen-row">
+            <div class="case-theme-pills">
+              ${CASE_THEMES.map(
+                (t) =>
+                  `<button type="button" class="case-tab ${t === selectedTheme ? 'is-active' : ''}" data-theme="${t}">${t}</button>`
+              ).join('')}
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="ct-generate">New Case</button>
           </div>
 
           <div class="brief-card">
@@ -246,7 +323,7 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
             <p class="brief-acc">${escapeHtml(caseData.accusation)}</p>
             <div class="brief-meta">
               <span><strong>Client:</strong> ${escapeHtml(caseData.client)}</span>
-              <span><strong>Rounds:</strong> 5 (Win at &gt;50% or early 85%)</span>
+              <span><strong>Rounds:</strong> 5</span>
             </div>
             <div class="evidence-preview-list">
               ${caseData.evidence
@@ -262,18 +339,23 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
                 )
                 .join('')}
             </div>
-            <p class="tiny-hint">Tap an evidence card before sending a strong/good argument to earn a one-time +5 bonus.</p>
             <button type="button" class="btn btn-primary btn-block" id="ct-start">Begin Trial</button>
           </div>
         </div>
       </div>`;
 
-      root.querySelectorAll('[data-case]').forEach((btn) => {
+      root.querySelectorAll('[data-theme]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          caseIndex = Number(btn.getAttribute('data-case')) || 0;
-          state = createInitialState(CASES[caseIndex]);
-          render();
+          selectedTheme = btn.getAttribute('data-theme') || 'Surprise';
+          root.querySelectorAll('[data-theme]').forEach((b) =>
+            b.classList.toggle('is-active', b.getAttribute('data-theme') === selectedTheme)
+          );
         });
+      });
+
+      root.querySelector('#ct-generate')?.addEventListener('click', () => {
+        playChime('tap');
+        generateDynamicCase(selectedTheme);
       });
 
       root.querySelector('#ct-start')?.addEventListener('click', () => {
@@ -288,7 +370,6 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
       const rm = ratingMeta(state.lastRating);
       const pct = clamp(state.favour, 0, 100);
       const barCls = pct >= 60 ? 'is-high' : pct >= 40 ? 'is-mid' : 'is-low';
-      const quick = caseData.quickByRound[state.round] || [];
 
       root.innerHTML = `
       <div class="game-layout theme-court">
@@ -319,7 +400,6 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
                 <p>${state.sending ? 'Weighing your argument…' : `“${escapeHtml(state.judgeLine)}”`}</p>
               </div>
             </div>
-
             <div class="character-row compact-row reverse-row">
               <div class="char-frame char-xs">${renderOpponentSvg({ mood: state.opponentMood })}</div>
               <div class="speech-bubble opp-bubble">
@@ -328,6 +408,8 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
               </div>
             </div>
           </div>
+
+          ${renderChatHistoryHtml(state.chatLog, { id: 'ct-log' })}
 
           <div class="evidence-strip" aria-label="Evidence cards">
             ${caseData.evidence
@@ -347,10 +429,11 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
         ${renderComposerHtml({
           idPrefix: 'ct',
           placeholder: state.selectedEvidenceId ? 'Argue using selected evidence…' : `Defend ${caseData.client}…`,
-          quickReplies: quick,
           disabled: state.sending,
         })}
       </div>`;
+
+      scrollChatToBottom(root, 'ct-log');
 
       root.querySelectorAll('[data-ev]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -394,7 +477,7 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
           </div>
           <div class="btn-row">
             <button type="button" class="btn btn-outline" id="ct-hub">Main Menu</button>
-            <button type="button" class="btn btn-primary" id="ct-next">Next Case</button>
+            <button type="button" class="btn btn-primary" id="ct-next">New Case</button>
           </div>
         </div>
       </div>
@@ -402,9 +485,7 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
 
     root.querySelector('#ct-hub')?.addEventListener('click', () => onExit?.());
     root.querySelector('#ct-next')?.addEventListener('click', () => {
-      caseIndex = (caseIndex + 1) % CASES.length;
-      state = createInitialState(CASES[caseIndex]);
-      render();
+      generateDynamicCase(selectedTheme);
     });
   }
 

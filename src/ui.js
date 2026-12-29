@@ -109,20 +109,38 @@ export function playChime(kind = 'tap') {
   }
 }
 
-export function renderComposerHtml({ placeholder = 'Type your reply…', quickReplies = [], disabled = false, idPrefix = 'cmp' } = {}) {
+export function renderChatHistoryHtml(entries = [], { id = 'chat-log' } = {}) {
+  if (!entries.length) return '';
+  return `
+  <div class="chat-history" id="${escapeHtml(id)}" aria-label="Conversation history">
+    ${entries
+      .map((entry) => {
+        const isUser = entry.role === 'user';
+        const rm = entry.rating ? ratingMeta(entry.rating) : { label: '', cls: '' };
+        const toneCls = entry.tone ? `chat-tone-${entry.tone}` : '';
+        return `
+        <div class="chat-msg ${isUser ? 'chat-msg-user' : 'chat-msg-ai'} ${toneCls}">
+          <div class="chat-meta">
+            <span class="chat-speaker">${escapeHtml(entry.speaker || (isUser ? 'You' : 'Reply'))}</span>
+            ${entry.tag ? `<span class="chat-tag">${escapeHtml(entry.tag)}</span>` : ''}
+            ${rm.label ? `<span class="rating-badge badge-xs ${rm.cls}">${rm.label}</span>` : ''}
+          </div>
+          <div class="chat-text">${escapeHtml(entry.text)}</div>
+        </div>`;
+      })
+      .join('')}
+  </div>`;
+}
+
+export function scrollChatToBottom(container, id = 'chat-log') {
+  const el = container.querySelector(`#${id}`);
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
+export function renderComposerHtml({ placeholder = 'Type your reply…', disabled = false, idPrefix = 'cmp' } = {}) {
   const micSupported = isSpeechSupported();
   return `
   <div class="composer">
-    ${quickReplies.length
-      ? `<div class="quick-replies">
-          ${quickReplies
-            .map(
-              (text) =>
-                `<button type="button" class="quick-chip" data-quick="${escapeHtml(text)}" ${disabled ? 'disabled' : ''}>${escapeHtml(text)}</button>`
-            )
-            .join('')}
-        </div>`
-      : ''}
     <form class="composer-row" id="${idPrefix}-form" autocomplete="off">
       <div class="composer-input-wrap">
         <input
@@ -161,16 +179,6 @@ export function bindComposer(container, { idPrefix = 'cmp', onSubmit, onDraftCha
     input.addEventListener('input', syncCount);
     syncCount();
   }
-
-  container.querySelectorAll('.quick-chip').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      if (!input || input.disabled) return;
-      input.value = chip.getAttribute('data-quick') || '';
-      syncCount();
-      input.focus();
-      playChime('tap');
-    });
-  });
 
   if (micBtn && input) {
     micBtn.addEventListener('click', () => {
