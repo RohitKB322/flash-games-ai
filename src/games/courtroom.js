@@ -1,6 +1,6 @@
-import { requestGameJson } from '../ai.js?v=6';
-import { renderJudgeSvg, renderOpponentSvg } from '../characters.js?v=6';
-import { addToWallet, bumpStat } from '../storage.js?v=6';
+import { requestGameJson } from '../ai.js?v=7';
+import { renderJudgeSvg, renderOpponentSvg } from '../characters.js?v=7';
+import { addToWallet, bumpStat } from '../storage.js?v=7';
 import {
   escapeHtml,
   clamp,
@@ -12,7 +12,7 @@ import {
   scrollChatToBottom,
   renderComposerHtml,
   bindComposer,
-} from '../ui.js?v=6';
+} from '../ui.js?v=7';
 
 const CASE_THEMES = ['Surprise', 'Mystery', 'College', 'Office', 'Neighbourhood'];
 const ROUND_LABELS = ['Opening', 'Evidence 1', 'Evidence 2', 'Evidence 3', 'Closing'];

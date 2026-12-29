@@ -1,10 +1,9 @@
-import { getApiKey, setApiKey, clearApiKey, getWallet, getStats } from './storage.js?v=6';
-import { verifyApiKey } from './ai.js?v=6';
-import { renderCardIcon } from './characters.js?v=6';
-import { escapeHtml, formatRupees, showToast, playChime } from './ui.js?v=6';
-import { mountSketchSell } from './games/sketchSell.js?v=6';
-import { mountCourtroom } from './games/courtroom.js?v=6';
-import { mountSharkTank } from './games/sharkTank.js?v=6';
+import { getWallet, getStats } from './storage.js?v=7';
+import { renderCardIcon } from './characters.js?v=7';
+import { escapeHtml, formatRupees, playChime } from './ui.js?v=7';
+import { mountSketchSell } from './games/sketchSell.js?v=7';
+import { mountCourtroom } from './games/courtroom.js?v=7';
+import { mountSharkTank } from './games/sharkTank.js?v=7';
 
 const GAMES = [
   {
@@ -56,9 +55,6 @@ function renderShell() {
         <div class="wallet-pill" id="wallet-badge" aria-label="Wallet balance">
           <span>${formatRupees(getWallet())}</span>
         </div>
-        <button type="button" class="icon-btn" id="btn-key" aria-label="Access key settings" title="Access key">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
-        </button>
       </div>
     </header>
     <main id="view-root" class="view-root"></main>
@@ -67,11 +63,6 @@ function renderShell() {
   appEl.querySelector('#btn-back')?.addEventListener('click', () => {
     playChime('tap');
     showHub();
-  });
-
-  appEl.querySelector('#btn-key')?.addEventListener('click', () => {
-    playChime('tap');
-    openKeyGate({ allowClose: Boolean(getApiKey()) });
   });
 }
 
@@ -120,16 +111,12 @@ function showHub() {
         }).join('')}
       </div>
 
-      <p class="hub-footer">Quick AI-powered rounds. Progress saves automatically in your browser.</p>
+      <p class="hub-footer">Progress saves automatically in your browser.</p>
     </section>
   `;
 
   root.querySelectorAll('[data-game]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!getApiKey()) {
-        openKeyGate({ allowClose: false });
-        return;
-      }
       const id = btn.getAttribute('data-game');
       const meta = GAMES.find((g) => g.id === id);
       if (meta) {
@@ -151,110 +138,5 @@ function launchGame(meta) {
   });
 }
 
-function openKeyGate({ allowClose = false } = {}) {
-  const existing = document.getElementById('key-gate');
-  if (existing) existing.remove();
-
-  const overlay = document.createElement('div');
-  overlay.id = 'key-gate';
-  overlay.className = 'gate-backdrop';
-  overlay.innerHTML = `
-    <div class="gate-card" role="dialog" aria-modal="true" aria-labelledby="gate-title">
-      <div class="gate-badge" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
-      </div>
-      <h1 id="gate-title">AI Mini Games</h1>
-      <p>Enter your API key to unlock and play.</p>
-
-      <form class="gate-form" id="gate-form" autocomplete="off">
-        <div class="key-input-wrap">
-          <input
-            type="password"
-            id="gate-key-input"
-            placeholder="Paste API key…"
-            value="${escapeHtml(getApiKey())}"
-            required
-          />
-          <button type="button" class="key-toggle" id="gate-toggle">Show</button>
-        </div>
-        <div class="gate-error" id="gate-error" hidden></div>
-        <button type="submit" class="btn btn-primary btn-block" id="gate-submit">Start Playing</button>
-        <button type="button" class="btn btn-outline btn-block" id="gate-force" hidden>Continue Anyway</button>
-        ${allowClose
-          ? `<div class="btn-row">
-               <button type="button" class="btn btn-outline btn-sm" id="gate-clear">Clear Key</button>
-               <button type="button" class="btn btn-outline btn-sm" id="gate-cancel">Cancel</button>
-             </div>`
-          : ''}
-      </form>
-      <p class="gate-note">Saved only in this browser.</p>
-    </div>
-  `;
-
-  document.body.appendChild(overlay);
-
-  const input = overlay.querySelector('#gate-key-input');
-  const toggle = overlay.querySelector('#gate-toggle');
-  const errEl = overlay.querySelector('#gate-error');
-  const submitBtn = overlay.querySelector('#gate-submit');
-  const forceBtn = overlay.querySelector('#gate-force');
-  const form = overlay.querySelector('#gate-form');
-
-  setTimeout(() => input?.focus(), 60);
-
-  toggle?.addEventListener('click', () => {
-    const show = input.type === 'password';
-    input.type = show ? 'text' : 'password';
-    toggle.textContent = show ? 'Hide' : 'Show';
-  });
-
-  overlay.querySelector('#gate-cancel')?.addEventListener('click', () => overlay.remove());
-  overlay.querySelector('#gate-clear')?.addEventListener('click', () => {
-    clearApiKey();
-    input.value = '';
-    showToast('Key removed.');
-    overlay.remove();
-    openKeyGate({ allowClose: false });
-  });
-
-  forceBtn?.addEventListener('click', () => {
-    const val = input.value.trim();
-    if (!val) return;
-    setApiKey(val);
-    overlay.remove();
-    showHub();
-  });
-
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const val = input.value.trim();
-    errEl.hidden = true;
-    forceBtn.hidden = true;
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Checking…';
-
-    const result = await verifyApiKey(val);
-    submitBtn.disabled = false;
-    submitBtn.textContent = 'Start Playing';
-
-    if (result.ok) {
-      setApiKey(val);
-      playChime('good');
-      overlay.remove();
-      showHub();
-      return;
-    }
-
-    errEl.textContent = result.message || 'Could not verify key.';
-    errEl.hidden = false;
-    if (result.reason === 'network') {
-      forceBtn.hidden = false;
-    }
-  });
-}
-
-// Boot
+// Boot directly into the game hub — no API key prompt needed!
 showHub();
-if (!getApiKey()) {
-  openKeyGate({ allowClose: false });
-}

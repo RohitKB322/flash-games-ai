@@ -1,5 +1,4 @@
-import { API_CONFIG } from './config.js?v=6';
-import { getApiKey } from './storage.js?v=6';
+import { API_CONFIG } from './config.js?v=7';
 
 export function estimateTokens(text) {
   if (!text) return 0;
@@ -31,7 +30,6 @@ export function buildCappedMessages({
   );
   let remaining = maxPromptChars - sysText.length;
 
-  // Keeps state + image description comfortably under 500 tokens (~750 chars max)
   const summaryBlock = contextSummary
     ? truncateText(contextSummary, Math.min(1100, Math.floor(maxPromptChars * 0.28)))
     : '';
@@ -41,7 +39,6 @@ export function buildCappedMessages({
   const cleanUserText = truncateText(userText, userBudget);
   remaining -= cleanUserText.length;
 
-  // Allocate the remaining budget generously to recent chat history
   const keptHistory = [];
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const item = history[i];
@@ -122,70 +119,11 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-/**
- * Fast authenticated key verification (uses a tiny non-reasoning ping).
- */
-export async function verifyApiKey(candidateKey) {
-  const key = String(candidateKey || '').trim();
-  if (!key || key.length < 8) {
-    return { ok: false, reason: 'empty', message: 'Please enter a valid access key.' };
-  }
+async function rawChatCall(messages, maxTokens = 320, temperature = 0.7, hasImage = false) {
+  const headers = { 'Content-Type': 'application/json' };
+  const timeoutMs = hasImage ? 35000 : API_CONFIG.requestTimeoutMs;
 
-  try {
-    const res = await fetchWithTimeout(
-      API_CONFIG.chatUrl,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`,
-        },
-        body: JSON.stringify({
-          model: API_CONFIG.model,
-          messages: [{ role: 'user', content: 'ok' }],
-          max_tokens: 4,
-          reasoning_effort: 'none',
-        }),
-      },
-      12000
-    );
-
-    if (res.status === 401 || res.status === 403) {
-      return { ok: false, reason: 'auth', message: 'That access key was rejected. Please double-check and try again.' };
-    }
-    if (res.status === 402) {
-      return { ok: false, reason: 'auth', message: 'This access key has no active credits or quota.' };
-    }
-    if (res.status === 429) {
-      // Key is valid, just rate-limited right now
-      return { ok: true };
-    }
-    if (res.ok || res.status === 400) {
-      // 200 OK or parameter mismatch (key still authenticated fine)
-      return { ok: true };
-    }
-    return { ok: false, reason: 'network', message: 'Service is busy right now. Try again or continue.' };
-  } catch {
-    return { ok: false, reason: 'network', message: 'Could not reach the service right now. You can retry or continue anyway.' };
-  }
-}
-
-async function rawChatCall(messages, maxTokens = 320, temperature = 0.7) {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    const err = new Error('NO_KEY');
-    err.code = 'NO_KEY';
-    throw err;
-  }
-
-  const headers = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${apiKey}`,
-  };
-
-  // Disable hidden thinking tokens (`reasoning_effort: 'none'`) for instant, cheap replies.
   const payload = {
-    model: API_CONFIG.model,
     messages,
     max_tokens: maxTokens,
     temperature,
@@ -198,7 +136,7 @@ async function rawChatCall(messages, maxTokens = 320, temperature = 0.7) {
     res = await fetchWithTimeout(
       API_CONFIG.chatUrl,
       { method: 'POST', headers, body: JSON.stringify(payload) },
-      API_CONFIG.requestTimeoutMs
+      timeoutMs
     );
   } catch (networkErr) {
     const err = new Error(networkErr?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK');
@@ -206,14 +144,13 @@ async function rawChatCall(messages, maxTokens = 320, temperature = 0.7) {
     throw err;
   }
 
-  // If a backend variant rejects an optional param (reasoning_effort / response_format), strip it and retry once.
   if (res.status === 400) {
     const bodyText = await res.text().catch(() => '');
     const cleanedPayload = { ...payload };
     let changed = false;
     if (/reasoning_effort/i.test(bodyText)) {
       delete cleanedPayload.reasoning_effort;
-      cleanedPayload.max_tokens = Math.max(maxTokens, 500);
+      cleanedPayload.max_tokens = Math.max(maxTokens, 420);
       changed = true;
     }
     if (/response_format|json_object/i.test(bodyText)) {
@@ -225,7 +162,7 @@ async function rawChatCall(messages, maxTokens = 320, temperature = 0.7) {
         res = await fetchWithTimeout(
           API_CONFIG.chatUrl,
           { method: 'POST', headers, body: JSON.stringify(cleanedPayload) },
-          API_CONFIG.requestTimeoutMs
+          timeoutMs
         );
       } catch (networkErr) {
         const err = new Error(networkErr?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK');
@@ -272,8 +209,7 @@ function extractErrorDetail(rawText) {
   try {
     const parsed = JSON.parse(rawText);
     const msg = parsed?.error?.message || parsed?.message || '';
-    // Never leak URLs or internal model names into user-facing text
-    if (!msg || /https?:\/\/|deeprelay|deepseek/i.test(msg)) return '';
+    if (!msg || /https?:\/\/|deeprelay|deepseek|workers\.dev/i.test(msg)) return '';
     return String(msg).slice(0, 90);
   } catch {
     return '';
@@ -281,7 +217,7 @@ function extractErrorDetail(rawText) {
 }
 
 /**
- * Calls the LLM with strict <=1K context cap, fast non-reasoning output,
+ * Calls the proxy with strict <=1K context cap, fast non-reasoning output,
  * JSON validation, and 1 clean retry on malformed JSON.
  */
 export async function requestGameJson({
@@ -311,7 +247,7 @@ export async function requestGameJson({
             { role: 'user', content: 'Return ONLY a single valid JSON object matching the schema.' },
           ];
     try {
-      const raw = await rawChatCall(attemptMessages, maxOutputTokens, attempt === 0 ? temperature : 0.25);
+      const raw = await rawChatCall(attemptMessages, maxOutputTokens, attempt === 0 ? temperature : 0.25, Boolean(imageDataUrl));
       const parsed = extractJson(raw);
       if (parsed) {
         const validated = validate ? validate(parsed) : parsed;
@@ -320,7 +256,7 @@ export async function requestGameJson({
         }
       }
     } catch (err) {
-      if (['AUTH', 'NO_KEY', 'QUOTA', 'RATE_LIMIT', 'BAD_REQUEST'].includes(err.code)) {
+      if (['AUTH', 'QUOTA', 'RATE_LIMIT', 'BAD_REQUEST'].includes(err.code)) {
         return { ok: false, code: err.code, message: err.detail || friendlyError(err.code) };
       }
       if (attempt === 1) {
@@ -338,12 +274,10 @@ export async function requestGameJson({
 
 function friendlyError(code) {
   switch (code) {
-    case 'NO_KEY':
-      return 'Please add your access key first.';
     case 'AUTH':
-      return 'Access key looks invalid or expired. Tap the key icon to update it.';
+      return 'Game server rejected this request. Please open the official site.';
     case 'QUOTA':
-      return 'No remaining credits or quota on this key.';
+      return 'Service quota reached right now. Please try again later.';
     case 'RATE_LIMIT':
       return 'Too many quick requests. Wait a moment and try again.';
     case 'TIMEOUT':
@@ -357,9 +291,6 @@ function friendlyError(code) {
   }
 }
 
-/**
- * Resizes an uploaded image File to a compact JPEG data URL for fast vision calls.
- */
 export function resizeImageFile(file, maxSide = API_CONFIG.maxImageSide, quality = API_CONFIG.jpegQuality) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -390,9 +321,6 @@ export function resizeImageFile(file, maxSide = API_CONFIG.maxImageSide, quality
   });
 }
 
-/**
- * Exports a drawing canvas to a crisp, lightweight JPEG data URL.
- */
 export function canvasToCompactJpeg(canvas, maxSide = 480, quality = 0.7) {
   const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
   const w = Math.max(1, Math.round(canvas.width * scale));
@@ -407,9 +335,6 @@ export function canvasToCompactJpeg(canvas, maxSide = 480, quality = 0.7) {
   return out.toDataURL('image/jpeg', quality);
 }
 
-/**
- * Checks whether a canvas has any ink drawn (not blank white).
- */
 export function isCanvasBlank(canvas) {
   const ctx = canvas.getContext('2d');
   const { width, height } = canvas;
