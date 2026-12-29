@@ -1,9 +1,9 @@
-import { getWallet, getStats } from './storage.js?v=7';
-import { renderCardIcon } from './characters.js?v=7';
-import { escapeHtml, formatRupees, playChime } from './ui.js?v=7';
-import { mountSketchSell } from './games/sketchSell.js?v=7';
-import { mountCourtroom } from './games/courtroom.js?v=7';
-import { mountSharkTank } from './games/sharkTank.js?v=7';
+import { getWallet, getStats } from './storage.js?v=8';
+import { renderCardIcon } from './characters.js?v=8';
+import { escapeHtml, formatRupees, playChime } from './ui.js?v=8';
+import { mountSketchSell } from './games/sketchSell.js?v=8';
+import { mountCourtroom } from './games/courtroom.js?v=8';
+import { mountSharkTank } from './games/sharkTank.js?v=8';
 
 const GAMES = [
   {

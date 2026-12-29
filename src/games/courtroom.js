@@ -1,6 +1,6 @@
-import { requestGameJson } from '../ai.js?v=7';
-import { renderJudgeSvg, renderOpponentSvg } from '../characters.js?v=7';
-import { addToWallet, bumpStat } from '../storage.js?v=7';
+import { requestGameJson } from '../ai.js?v=8';
+import { renderJudgeSvg, renderOpponentSvg } from '../characters.js?v=8';
+import { addToWallet, bumpStat } from '../storage.js?v=8';
 import {
   escapeHtml,
   clamp,
@@ -12,9 +12,16 @@ import {
   scrollChatToBottom,
   renderComposerHtml,
   bindComposer,
-} from '../ui.js?v=7';
+} from '../ui.js?v=8';
 
 const CASE_THEMES = ['Surprise', 'Mystery', 'College', 'Office', 'Neighbourhood'];
+const INDIAN_NAMES = [
+  'Aarav', 'Ishaan', 'Vihaan', 'Aditya', 'Pranav', 'Karthik', 'Harish', 'Deepak',
+  'Suresh', 'Manoj', 'Nikhil', 'Ramesh', 'Ganesh', 'Ashwin', 'Vivek', 'Sagar',
+  'Kunal', 'Chetan', 'Rajesh', 'Ajay', 'Sanjay', 'Varun', 'Tanvi', 'Anjali',
+  'Kavita', 'Pooja', 'Shreya', 'Meenakshi', 'Deepika', 'Ritu', 'Sunita', 'Pallavi',
+  'Rekha', 'Swati', 'Aditi', 'Bhavna', 'Shruti', 'Gayatri', 'Nandini', 'Kiran',
+];
 const ROUND_LABELS = ['Opening', 'Evidence 1', 'Evidence 2', 'Evidence 3', 'Closing'];
 const RATING_DELTA = { strong: 12, good: 6, weak: 0, irrelevant: -6, contradicts: -12 };
 const EVIDENCE_BONUS = 5;
@@ -27,6 +34,7 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
   };
   let selectedTheme = 'Surprise';
   let recentTitles = [];
+  let recentClients = [];
   let composerHandle = null;
   let destroyed = false;
 
@@ -67,15 +75,19 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
     state.phase = 'generating';
     render();
 
-    const avoidList = recentTitles.slice(-4).join(', ');
-    const themePrompt = theme === 'Surprise' ? 'a fun quirky everyday Indian courtroom dispute' : `a fun quirky ${theme.toLowerCase()}-themed dispute`;
+    const avoidList = recentTitles.slice(-6).join(', ');
+    const namePool = INDIAN_NAMES.filter((n) => !recentClients.includes(n));
+    const chosenClient = (namePool.length ? namePool : INDIAN_NAMES)[
+      Math.floor(Math.random() * (namePool.length ? namePool.length : INDIAN_NAMES.length))
+    ];
+    const themePrompt = theme === 'Surprise' ? 'a fun quirky everyday Indian courtroom dispute' : `a fun quirky Indian ${theme.toLowerCase()}-themed dispute`;
 
     const res = await requestGameJson({
       system:
-        'Create a funny, crisp courtroom defense case where the defendant is actually innocent. ' +
-        'Include 3 distinct logical evidence cards that clear the client when connected. ' +
-        'Reply JSON: {"title":"3-5 word title","client":"single first name","accusation":"1 clear sentence","truth":"1 sentence real explanation","facts":"<=280 chars summary of fixed facts","evidence":[{"id":"e1","title":"2-3 words","summary":"<=65 chars"},{"id":"e2","title":"2-3 words","summary":"<=65 chars"},{"id":"e3","title":"2-3 words","summary":"<=65 chars"}]}',
-      contextSummary: `Theme: ${themePrompt}. Avoid repeating: ${avoidList || 'none'}. Seed: ${Math.floor(Math.random() * 9999)}.`,
+        'Create a funny, crisp Indian courtroom defense case where the defendant is actually innocent. ' +
+        'Include 3 distinct logical evidence cards that clear the client when connected. Use natural Indian names and settings. ' +
+        'Reply JSON: {"title":"3-5 word title","client":"single Indian first name","accusation":"1 clear sentence","truth":"1 sentence real explanation","facts":"<=280 chars summary of fixed facts","evidence":[{"id":"e1","title":"2-3 words","summary":"<=65 chars"},{"id":"e2","title":"2-3 words","summary":"<=65 chars"},{"id":"e3","title":"2-3 words","summary":"<=65 chars"}]}',
+      contextSummary: `Theme: ${themePrompt}. Defendant name MUST be: ${chosenClient}. Avoid clients: ${recentClients.slice(-10).join(', ') || 'none'}. Avoid titles: ${avoidList || 'none'}. Seed: ${Math.floor(Math.random() * 99999)}.`,
       userText: 'Generate a fresh, clever courtroom case.',
       maxOutputTokens: 380,
       temperature: 0.9,
@@ -116,6 +128,8 @@ export function mountCourtroom(root, { onExit, onWalletChange }) {
 
     recentTitles.push(res.data.title);
     if (recentTitles.length > 8) recentTitles.shift();
+    recentClients.push(res.data.client);
+    if (recentClients.length > 15) recentClients.shift();
     state = createInitialState(res.data);
     playChime('good');
     render();

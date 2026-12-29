@@ -1,5 +1,5 @@
-import { GAME_CONSTANTS } from './config.js?v=7';
-import { isSpeechSupported, startDictation } from './speech.js?v=7';
+import { GAME_CONSTANTS } from './config.js?v=8';
+import { isSpeechSupported, startDictation } from './speech.js?v=8';
 
 export function escapeHtml(str) {
   return String(str ?? '')

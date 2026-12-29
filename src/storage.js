@@ -1,4 +1,4 @@
-import { GAME_CONSTANTS, STORAGE_KEYS } from './config.js?v=7';
+import { GAME_CONSTANTS, STORAGE_KEYS } from './config.js?v=8';
 
 const DEFAULT_STATS = {
   sketchWins: 0,

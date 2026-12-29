@@ -1,4 +1,4 @@
-import { API_CONFIG } from './config.js?v=7';
+import { API_CONFIG } from './config.js?v=8';
 
 export function estimateTokens(text) {
   if (!text) return 0;

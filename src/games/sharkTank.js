@@ -1,6 +1,6 @@
-import { requestGameJson, resizeImageFile } from '../ai.js?v=7';
-import { renderSharkSvg } from '../characters.js?v=7';
-import { addToWallet, bumpStat, saveSharkProduct, loadSharkProduct } from '../storage.js?v=7';
+import { requestGameJson, resizeImageFile } from '../ai.js?v=8';
+import { renderSharkSvg } from '../characters.js?v=8';
+import { addToWallet, bumpStat, saveSharkProduct, loadSharkProduct } from '../storage.js?v=8';
 import {
   escapeHtml,
   clamp,
@@ -12,7 +12,7 @@ import {
   bindComposer,
   renderChatHistoryHtml,
   scrollChatToBottom,
-} from '../ui.js?v=7';
+} from '../ui.js?v=8';
 
 const MAX_PRODUCT_DESC_CHARS = 380; // Keeps photo description well under 500 tokens for rich chat history
 

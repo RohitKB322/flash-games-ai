@@ -1,6 +1,6 @@
-import { requestGameJson, resizeImageFile, canvasToCompactJpeg, isCanvasBlank } from '../ai.js?v=7';
-import { renderCustomerSvg } from '../characters.js?v=7';
-import { addToWallet, bumpStat } from '../storage.js?v=7';
+import { requestGameJson, resizeImageFile, canvasToCompactJpeg, isCanvasBlank } from '../ai.js?v=8';
+import { renderCustomerSvg } from '../characters.js?v=8';
+import { addToWallet, bumpStat } from '../storage.js?v=8';
 import {
   escapeHtml,
   clamp,
@@ -12,7 +12,7 @@ import {
   bindComposer,
   renderChatHistoryHtml,
   scrollChatToBottom,
-} from '../ui.js?v=7';
+} from '../ui.js?v=8';
 
 const PROBLEM_DOMAINS = [
   'daily commute', 'kitchen cooking', 'college hostel', 'pet care',
@@ -66,26 +66,33 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
     const domain = PROBLEM_DOMAINS[Math.floor(Math.random() * PROBLEM_DOMAINS.length)];
     const avoid = recentTopics.slice(-8).join(', ');
     const variant = Math.floor(Math.random() * 4);
+    const seedNames = [
+      'Aarav', 'Ishaan', 'Karthik', 'Pranav', 'Harish', 'Deepak', 'Suresh', 'Manoj',
+      'Ramesh', 'Ganesh', 'Ashwin', 'Vivek', 'Tanvi', 'Anjali', 'Kavita', 'Pooja',
+      'Shreya', 'Deepika', 'Ritu', 'Sunita', 'Pallavi', 'Swati', 'Aditi', 'Bhavna',
+      'Shruti', 'Nandini', 'Kunal', 'Sagar', 'Neha', 'Meghna', 'Rajesh', 'Chetan',
+    ];
+    const suggestedName = seedNames[Math.floor(Math.random() * seedNames.length)];
 
     const res = await requestGameJson({
       system:
-        'Invent a fresh, specific, relatable everyday problem statement for an invention pitching game (Sketch and Sell). ' +
-        'Write 2 vivid sentences describing the exact annoying situation, when/where it happens, and why normal fixes fail. ' +
-        'Do NOT reuse clichés like cold tea, foggy glasses, lost keys, mosquitoes, or flipped umbrellas. ' +
-        'Reply JSON: {"name":"single realistic Indian first name","title":"3-5 word problem title","problem":"2 clear, specific sentences <=220 chars"}',
-      contextSummary: `Category: ${domain}. Avoid topics: ${avoid || 'none'}. Seed: ${Math.floor(Math.random() * 99999)}.`,
-      userText: 'Create a brand-new problem statement for a customer who wants a custom gadget invented.',
-      maxOutputTokens: 200,
+        'Invent a short, fresh, relatable everyday problem for Sketch and Sell. ' +
+        'Keep it crisp: 1-2 short sentences (max 140 chars) that players can read in 4 seconds. ' +
+        'Avoid clichés like cold tea, foggy glasses, lost keys, mosquitoes, or flipped umbrellas. ' +
+        'Reply JSON: {"name":"first name","title":"2-4 word title","problem":"1-2 short sentences <=140 chars"}',
+      contextSummary: `Category: ${domain}. Use customer name: ${suggestedName}. Avoid topics: ${avoid || 'none'}. Seed: ${Math.floor(Math.random() * 99999)}.`,
+      userText: 'Create a short, fresh problem statement for a customer.',
+      maxOutputTokens: 160,
       temperature: 0.95,
       validate: (obj) => {
-        const name = String(obj.name || '').trim();
+        const name = String(obj.name || suggestedName).trim();
         const title = String(obj.title || '').trim();
         const problem = String(obj.problem || '').trim();
-        if (!name || !problem || problem.length < 24) return null;
+        if (!name || !problem || problem.length < 16) return null;
         return {
           name: name.slice(0, 24),
-          title: (title || 'Everyday Problem').slice(0, 48),
-          problem: problem.slice(0, 240),
+          title: (title || 'Everyday Problem').slice(0, 44),
+          problem: problem.slice(0, 160),
         };
       },
     });
@@ -104,7 +111,8 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
 
     state.customer = { ...res.data, variant };
     state.customerLine = res.data.problem;
-    state.phase = 'create';
+    // Show problem first with NO timer running so player has plenty of time to read!
+    state.phase = 'problem_read';
     playChime('tap');
     render();
   }
@@ -411,6 +419,51 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
       </div>`;
       root.querySelector('#ss-err-hub')?.addEventListener('click', () => onExit?.());
       root.querySelector('#ss-err-retry')?.addEventListener('click', () => generateProblem());
+      return;
+    }
+
+    if (phase === 'problem_read') {
+      root.innerHTML = `
+      <div class="game-layout theme-sketch">
+        <div class="game-stage center-stage">
+          <div class="result-card">
+            <div class="char-frame char-lg">${renderCustomerSvg({ mood: 'neutral', variant: customer.variant })}</div>
+            <span class="pill-soft">${escapeHtml(customer.name)} · ${escapeHtml(customer.title || 'Problem')}</span>
+            <h2 style="font-size:1.22rem;line-height:1.35;">“${escapeHtml(customer.problem)}”</h2>
+            <p class="result-quote">Take your time reading. The 30-second timer starts when you tap <strong>Start</strong>.</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-outline" id="ss-read-new">New Problem</button>
+              <button type="button" class="btn btn-primary" id="ss-read-start">Start (30s) →</button>
+            </div>
+            <label class="btn btn-outline btn-block upload-label" style="margin-top:2px;">
+              <input type="file" id="ss-read-photo" accept="image/*" hidden />
+              Upload Photo Instead
+            </label>
+          </div>
+        </div>
+      </div>`;
+
+      root.querySelector('#ss-read-new')?.addEventListener('click', () => {
+        playChime('tap');
+        generateProblem();
+      });
+      root.querySelector('#ss-read-start')?.addEventListener('click', () => {
+        state.timeLeft = DRAW_SECONDS;
+        state.phase = 'create';
+        playChime('tap');
+        render();
+      });
+      root.querySelector('#ss-read-photo')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const dataUrl = await resizeImageFile(file, 512, 0.68);
+          playChime('tap');
+          analyzeImage(dataUrl, 'photo');
+        } catch (err) {
+          showToast(err.message || 'Could not load image.', 'warn');
+        }
+      });
       return;
     }
 
