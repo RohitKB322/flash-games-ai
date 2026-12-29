@@ -14,32 +14,10 @@ import {
   scrollChatToBottom,
 } from '../ui.js';
 
-const PROBLEMS = [
-  {
-    name: 'Nisha',
-    variant: 1,
-    problem: 'My masala chai goes cold before I finish reading the news!',
-  },
-  {
-    name: 'Varun',
-    variant: 0,
-    problem: 'My glasses fog up every time I drink hot soup or step outside.',
-  },
-  {
-    name: 'Diya',
-    variant: 2,
-    problem: 'A single mosquito ruins my sleep every night and I never catch it!',
-  },
-  {
-    name: 'Sid',
-    variant: 3,
-    problem: 'My keys vanish inside my backpack right when I am late for work.',
-  },
-  {
-    name: 'Kavya',
-    variant: 1,
-    problem: 'My umbrella flips inside-out whenever the monsoon wind hits.',
-  },
+const PROBLEM_DOMAINS = [
+  'daily commute', 'kitchen cooking', 'college hostel', 'pet care',
+  'monsoon weather', 'home office', 'gym & fitness', 'road trip',
+  'laundry & closet', 'bedroom sleep', 'street food', 'garden balcony',
 ];
 
 const SKETCH_START_INTEREST = { clear: 60, partial: 45, unclear: 30 };
@@ -49,35 +27,86 @@ const DRAW_SECONDS = 30;
 const MAX_ITEM_DESC_CHARS = 360; // Strictly well under 500 tokens to leave plenty of chat history budget
 
 export function mountSketchSell(root, { onExit, onWalletChange }) {
-  let state = createInitialState();
+  let recentTopics = [];
+  let state = createEmptyState();
   let timerId = null;
   let composerHandle = null;
   let destroyed = false;
 
-  function createInitialState(excludeProblem) {
-    const pool = excludeProblem ? PROBLEMS.filter((p) => p.problem !== excludeProblem) : PROBLEMS;
-    const item = pool[Math.floor(Math.random() * pool.length)] || PROBLEMS[0];
+  function createEmptyState() {
     return {
-      phase: 'create', // create | analyzing | describe | sell | end
-      customer: item,
+      phase: 'loading_problem', // loading_problem | problem_error | create | analyzing | describe | sell | end
+      customer: { name: 'Customer', variant: 0, title: '', problem: '' },
       timeLeft: DRAW_SECONDS,
       tool: 'pen',
       color: '#1E2430',
       imageDataUrl: null,
-      source: 'sketch', // 'sketch' | 'photo'
+      source: 'sketch',
       sketchQuality: 'partial',
       guess: '',
       description: '',
       interest: 45,
       customerMood: 'neutral',
-      customerLine: item.problem,
+      customerLine: '',
       lastRating: null,
       turnsUsed: 0,
       history: [],
       chatLog: [],
       sending: false,
       earned: 0,
+      errorMessage: '',
     };
+  }
+
+  async function generateProblem() {
+    clearTimer();
+    state = createEmptyState();
+    render();
+
+    const domain = PROBLEM_DOMAINS[Math.floor(Math.random() * PROBLEM_DOMAINS.length)];
+    const avoid = recentTopics.slice(-8).join(', ');
+    const variant = Math.floor(Math.random() * 4);
+
+    const res = await requestGameJson({
+      system:
+        'Invent a fresh, specific, relatable everyday problem statement for an invention pitching game (Sketch and Sell). ' +
+        'Write 2 vivid sentences describing the exact annoying situation, when/where it happens, and why normal fixes fail. ' +
+        'Do NOT reuse clichés like cold tea, foggy glasses, lost keys, mosquitoes, or flipped umbrellas. ' +
+        'Reply JSON: {"name":"single realistic Indian first name","title":"3-5 word problem title","problem":"2 clear, specific sentences <=220 chars"}',
+      contextSummary: `Category: ${domain}. Avoid topics: ${avoid || 'none'}. Seed: ${Math.floor(Math.random() * 99999)}.`,
+      userText: 'Create a brand-new problem statement for a customer who wants a custom gadget invented.',
+      maxOutputTokens: 200,
+      temperature: 0.95,
+      validate: (obj) => {
+        const name = String(obj.name || '').trim();
+        const title = String(obj.title || '').trim();
+        const problem = String(obj.problem || '').trim();
+        if (!name || !problem || problem.length < 24) return null;
+        return {
+          name: name.slice(0, 24),
+          title: (title || 'Everyday Problem').slice(0, 48),
+          problem: problem.slice(0, 240),
+        };
+      },
+    });
+
+    if (destroyed) return;
+
+    if (!res.ok) {
+      state.phase = 'problem_error';
+      state.errorMessage = res.message || 'Could not load a customer right now.';
+      render();
+      return;
+    }
+
+    recentTopics.push(res.data.title);
+    if (recentTopics.length > 10) recentTopics.shift();
+
+    state.customer = { ...res.data, variant };
+    state.customerLine = res.data.problem;
+    state.phase = 'create';
+    playChime('tap');
+    render();
   }
 
   function clearTimer() {
@@ -352,6 +381,39 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
     cleanupComposer();
     const { phase, customer } = state;
 
+    if (phase === 'loading_problem') {
+      root.innerHTML = `
+      <div class="game-layout theme-sketch">
+        <div class="game-stage center-stage">
+          <div class="loading-card">
+            <div class="spinner"></div>
+            <h3>Finding a customer…</h3>
+            <p class="muted">Hang tight for just a moment.</p>
+          </div>
+        </div>
+      </div>`;
+      return;
+    }
+
+    if (phase === 'problem_error') {
+      root.innerHTML = `
+      <div class="game-layout theme-sketch">
+        <div class="game-stage center-stage">
+          <div class="result-card">
+            <h2>Couldn’t load a customer</h2>
+            <p class="result-quote">${escapeHtml(state.errorMessage)}</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-outline" id="ss-err-hub">Main Menu</button>
+              <button type="button" class="btn btn-primary" id="ss-err-retry">Try Again</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+      root.querySelector('#ss-err-hub')?.addEventListener('click', () => onExit?.());
+      root.querySelector('#ss-err-retry')?.addEventListener('click', () => generateProblem());
+      return;
+    }
+
     if (phase === 'create') {
       root.innerHTML = `
       <div class="game-layout theme-sketch">
@@ -359,7 +421,10 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
           <div class="character-row">
             <div class="char-frame">${renderCustomerSvg({ mood: 'neutral', variant: customer.variant })}</div>
             <div class="speech-bubble">
-              <div class="speaker-name">${escapeHtml(customer.name)} needs help</div>
+              <div class="bubble-head">
+                <span class="speaker-name">${escapeHtml(customer.name)} · ${escapeHtml(customer.title || 'Problem')}</span>
+                <button type="button" class="mini-action" id="ss-new-prob">New</button>
+              </div>
               <p>“${escapeHtml(customer.problem)}”</p>
             </div>
           </div>
@@ -442,6 +507,10 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
         });
       });
 
+      root.querySelector('#ss-new-prob')?.addEventListener('click', () => {
+        playChime('tap');
+        generateProblem();
+      });
       root.querySelector('#ss-undo')?.addEventListener('click', () => pad.undo());
       root.querySelector('#ss-clear')?.addEventListener('click', () => pad.clear());
 
@@ -604,12 +673,11 @@ export function mountSketchSell(root, { onExit, onWalletChange }) {
 
     root.querySelector('#ss-hub')?.addEventListener('click', () => onExit?.());
     root.querySelector('#ss-again')?.addEventListener('click', () => {
-      state = createInitialState(state.customer.problem);
-      render();
+      generateProblem();
     });
   }
 
-  render();
+  generateProblem();
 
   return {
     title: 'Sketch & Sell',
